@@ -580,3 +580,23 @@ index 85d6c27..8828cb0 100644
  # Included in ordinary builds; enable the listener with the flag or Studio menu.
  remote-control = ["dep:getrandom"]
  # The end-to-end harness for the studio suite (`crates/studio-e2e`): a test
+
+diff --git a/crates/audio/src/device/callback.rs b/crates/audio/src/device/callback.rs
+index 265a36d..ac82415 100644
+--- a/crates/audio/src/device/callback.rs
++++ b/crates/audio/src/device/callback.rs
+@@ -820,10 +820,10 @@ fn write_live_output_inner<T>(
+             } else {
+                 output_frame[0] = T::from_sample(left);
+                 output_frame[1] = T::from_sample(right);
+-                let center = T::from_sample((left + right) * 0.5);
+-                for sample in &mut output_frame[2..] {
+-                    *sample = center;
+-                }
++                // Extra JACK channels are real output pairs, not copies of
++                // the main stereo mix. Leave them silent until an orbit is
++                // explicitly routed to their pair.
++                output_frame[2..].fill(T::from_sample(0.0));
+             }
+         }
+         // DSP is not consumption: only this completed host-slice copy can

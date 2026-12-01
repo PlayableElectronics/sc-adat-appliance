@@ -169,4 +169,6 @@ error.
 The JACK adapter now requests eight output channels from Rustel's existing
 live callback. This exposes the existing orbit-pair routing without changing
 Rustel's DSP or score semantics. Pair 0 remains the main stereo mix; pairs 1,
-2, and 3 are available as the three additional stereo JACK pairs.
+2, and 3 are available as the three additional stereo JACK pairs. When all
+orbits remain on pair 0, only `out_l/out_r` carry audio; the other six ports
+stay silent until an orbit is assigned to pair 1, 2, or 3.

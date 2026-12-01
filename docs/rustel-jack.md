@@ -14,7 +14,7 @@ The verified executable is installed outside temporary directories at:
 ~/.local/lib/rustel-jack/rustel
 ```
 
-SHA-256: `f69c4521dc4b5b3a8ac90af0813f57af107104e43315866fe7af2fb22747ec46`.
+SHA-256: `8996437ad5ee0a29c7b3c627a7c6daf14ca5d5be8327b1c94b50d6c972bacfa0`.
 It is Rustel `0.1.12`, built from `tzfm/rustel` tag `v0.1.12` (revision
 `c45948d9b151d356287cfd0995cd8ea1723c788b`) with `device-audio,studio,jack-backend` enabled. The recovered
 source checkout is `/tmp/rustel-recon`; the patch reverse-checks cleanly

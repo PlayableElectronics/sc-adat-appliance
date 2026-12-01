@@ -1,0 +1,582 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 7568eea..5c0f3d5 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1991,6 +1991,32 @@ version = "1.0.18"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+
++[[package]]
++name = "jack"
++version = "0.13.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f7811b07bcac5dafabf814ab52c4b0ca9b7948aa1e279f572f03aa6544d47d27"
++dependencies = [
++ "bitflags 2.13.1",
++ "jack-sys",
++ "lazy_static",
++ "libc",
++]
++
++[[package]]
++name = "jack-sys"
++version = "0.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6013b7619b95a22b576dfb43296faa4ecbe40abbdb97dfd22ead520775fc86ab"
++dependencies = [
++ "bitflags 1.3.2",
++ "lazy_static",
++ "libc",
++ "libloading 0.7.4",
++ "log",
++ "pkg-config",
++]
++
+ [[package]]
+ name = "java-locator"
+ version = "0.1.9"
+@@ -4413,6 +4439,7 @@ version = "0.1.12"
+ dependencies = [
+  "audio_thread_priority",
+  "cpal",
++ "jack",
+  "libc",
+  "rustel-kabel",
+  "rustfft",
+diff --git a/crates/audio/Cargo.toml b/crates/audio/Cargo.toml
+index 9235de6..a7cdc75 100644
+--- a/crates/audio/Cargo.toml
++++ b/crates/audio/Cargo.toml
+@@ -13,6 +13,9 @@ default = []
+ # PulseAudio is enabled alongside CPAL's ordinary Linux host so WSLg can use
+ # its native Pulse socket without routing through an ALSA compatibility shim.
+ device-audio = ["dep:cpal", "cpal/pulseaudio", "dep:audio_thread_priority", "dep:libc"]
++# Native JACK client support. JACK is deliberately separate from CPAL: the
++# server owns the hardware and Rustel joins it as a client.
++jack-backend = ["dep:jack"]
+ # Deterministic device failures for dependent crates' integration tests.
+ test-support = []
+
+@@ -23,6 +26,7 @@ rustel-kabel = { path = "../kabel" }
+ # audio callback only executes preplanned transforms.
+ rustfft = "6"
+ cpal = { version = "=0.18.2", optional = true }
++jack = { version = "0.13.5", default-features = false, features = ["dynamic_loading"], optional = true }
+
+ [target.'cfg(windows)'.dependencies]
+ # MMCSS "Pro Audio" registration for the output callback's thread and the
+diff --git a/crates/audio/src/device.rs b/crates/audio/src/device.rs
+index 4d05d59..e1e742e 100644
+--- a/crates/audio/src/device.rs
++++ b/crates/audio/src/device.rs
+@@ -11,6 +11,8 @@ mod callback;
+ mod control;
+ mod inserts;
+ mod stream;
++#[cfg(feature = "jack-backend")]
++mod jack;
+
+ use callback::flag_stream_failure;
+ use callback::live_error_callback;
+@@ -246,6 +248,10 @@ pub struct LiveScalarDevice {
+     output: Option<OpenOutput>,
+     /// The audio input, when one is open beside the output.
+     input: Option<AudioInput>,
++    /// JACK input ports are owned by the JACK output client rather than by a
++    /// second device stream.
++    #[cfg(feature = "jack-backend")]
++    jack_input: bool,
+     /// Producer-side record of each orbit's installed reverb parameters,
+     /// and the bytes that reverb holds: the callback owns the reverb, so
+     /// its size is read here, where it was generated.
+@@ -798,6 +804,8 @@ impl BackendCell {
+ enum OutputHandle {
+     Native(cpal::Stream),
+     Silent(SilentHandle),
++    #[cfg(feature = "jack-backend")]
++    Jack(jack::JackHandle),
+ }
+
+ /// The activated output of a live device: its stream or silent thread, the
+diff --git a/crates/audio/src/device/jack.rs b/crates/audio/src/device/jack.rs
+new file mode 100644
+index 0000000..eae6f21
+--- /dev/null
++++ b/crates/audio/src/device/jack.rs
+@@ -0,0 +1,197 @@
++//! Native JACK client output for the live scalar device.
++//!
++//! JACK owns the hardware. This module only registers Rustel's ports and
++//! renders Rustel's orbit-pair output in JACK's process callback.
++
++use super::callback::write_live_output;
++use super::*;
++use ::jack as jack_api;
++
++const CLIENT_NAME: &str = "rustel";
++const OUTPUT_LEFT: &str = "out_l";
++const OUTPUT_RIGHT: &str = "out_r";
++pub(super) const OUTPUT_CHANNELS: usize = 8;
++const INPUT_PREFIX: &str = "in_";
++
++pub(super) struct JackHandle {
++    client: Option<jack_api::AsyncClient<JackNotifications, JackProcess>>,
++    input_enabled: Arc<AtomicBool>,
++    input_ring: Arc<crate::input::InputRing>,
++    input_channels: usize,
++}
++
++struct JackNotifications {
++    failed: Arc<AtomicBool>,
++    xruns: Arc<AtomicU64>,
++}
++
++struct JackProcess {
++    outputs: Vec<jack_api::Port<jack_api::AudioOut>>,
++    inputs: Vec<jack_api::Port<jack_api::AudioIn>>,
++    input_enabled: Arc<AtomicBool>,
++    input_ring: Arc<crate::input::InputRing>,
++    backend: Arc<BackendCell>,
++    shared: LiveShared,
++    gate: Arc<CallbackGate>,
++    meters: LiveCallbackMeters,
++    scratch: Vec<f32>,
++}
++
++impl jack_api::NotificationHandler for JackNotifications {
++    unsafe fn shutdown(&mut self, _status: jack_api::ClientStatus, _reason: &str) {
++        self.failed.store(true, Ordering::Release);
++    }
++
++    fn xrun(&mut self, _client: &jack_api::Client) -> jack_api::Control {
++        self.xruns.fetch_add(1, Ordering::Relaxed);
++        jack_api::Control::Continue
++    }
++}
++
++impl jack_api::ProcessHandler for JackProcess {
++    fn process(
++        &mut self,
++        _client: &jack_api::Client,
++        process: &jack_api::ProcessScope,
++    ) -> jack_api::Control {
++        let frames = process.n_frames() as usize;
++        if self.scratch.len() < frames.saturating_mul(OUTPUT_CHANNELS) {
++            // JACK's buffer_size callback should have resized this first. A
++            // quit is safer than touching a buffer outside the callback's
++            // preallocated storage.
++            return jack_api::Control::Quit;
++        }
++
++        if self.input_enabled.load(Ordering::Acquire) {
++            self.input_ring.note_delivery(frames as u64);
++            let mut slices = [&[][..]; crate::input::MAX_INPUT_CHANNELS];
++            let count = self.inputs.len().min(slices.len());
++            for (slot, port) in slices.iter_mut().zip(self.inputs.iter()).take(count) {
++                *slot = port.as_slice(process);
++            }
++            self.input_ring.write_planar(&slices[..count], frames);
++        }
++
++        let output = &mut self.scratch[..frames * OUTPUT_CHANNELS];
++        self.gate.render_or_silence(output, |output| {
++            // SAFETY: the JACK process callback is the sole user of the
++            // backend while the gate is active; retirement waits for it.
++            let backend = unsafe { self.backend.get() };
++            write_live_output(backend, &mut self.meters, output, OUTPUT_CHANNELS, &self.shared);
++        });
++
++        for (channel, port) in self.outputs.iter_mut().enumerate() {
++            let destination = port.as_mut_slice(process);
++            for frame in 0..frames {
++                destination[frame] = output[frame * OUTPUT_CHANNELS + channel];
++            }
++        }
++        jack_api::Control::Continue
++    }
++
++    fn buffer_size(&mut self, _client: &jack_api::Client, frames: jack_api::Frames) -> jack_api::Control {
++        self.scratch.resize(frames as usize * OUTPUT_CHANNELS, 0.0);
++        jack_api::Control::Continue
++    }
++}
++
++pub(super) fn open(
++    shared: &LiveShared,
++    backend: Arc<BackendCell>,
++    gate: Arc<CallbackGate>,
++) -> Result<(JackHandle, u32, u32, usize), DevicePlaybackError> {
++    let (client, _status) =
++        jack_api::Client::new(CLIENT_NAME, jack_api::ClientOptions::NO_START_SERVER)
++        .map_err(|error| DevicePlaybackError::Unavailable(format!("cannot connect to JACK: {error}")))?;
++    let sample_rate = client.sample_rate();
++    let buffer_frames = client.buffer_size();
++    if sample_rate == 0 || buffer_frames == 0 {
++        return Err(DevicePlaybackError::Unavailable(
++            "JACK reported an invalid sample rate or buffer size".into(),
++        ));
++    }
++
++    let output_left = client
++        .register_port(OUTPUT_LEFT, jack_api::AudioOut::default())
++        .map_err(|error| DevicePlaybackError::Unavailable(format!("cannot register JACK output: {error}")))?;
++    let output_right = client
++        .register_port(OUTPUT_RIGHT, jack_api::AudioOut::default())
++        .map_err(|error| DevicePlaybackError::Unavailable(format!("cannot register JACK output: {error}")))?;
++
++    let mut outputs = vec![output_left, output_right];
++    for channel in 3..=OUTPUT_CHANNELS {
++        let name = format!("out_{channel}");
++        outputs.push(client.register_port(&name, jack_api::AudioOut::default()).map_err(|error| {
++            DevicePlaybackError::Unavailable(format!("cannot register JACK output {name}: {error}"))
++        })?);
++    }
++
++    let available_inputs = client
++        .ports(
++            Some("system:capture_"),
++            Some("32 bit float mono audio"),
++            jack_api::PortFlags::IS_OUTPUT,
++        )
++        .len();
++    let input_channels = available_inputs
++        .min(crate::input::MAX_INPUT_CHANNELS)
++        .max(1);
++    let mut inputs = Vec::with_capacity(input_channels);
++    for channel in 0..input_channels {
++        let name = format!("{INPUT_PREFIX}{channel}");
++        inputs.push(client.register_port(&name, jack_api::AudioIn::default()).map_err(|error| {
++            DevicePlaybackError::Unavailable(format!("cannot register JACK input {name}: {error}"))
++        })?);
++    }
++
++    let input_enabled = Arc::new(AtomicBool::new(false));
++    let process = JackProcess {
++        outputs,
++        inputs,
++        input_enabled: Arc::clone(&input_enabled),
++        input_ring: Arc::clone(&shared.input),
++        backend,
++        shared: shared.clone(),
++        gate: Arc::clone(&gate),
++        meters: LiveCallbackMeters::new(sample_rate, &shared.realtime_load),
++        scratch: vec![0.0; buffer_frames as usize * OUTPUT_CHANNELS],
++    };
++    let notifications = JackNotifications {
++        failed: Arc::clone(&shared.failed),
++        xruns: Arc::clone(&shared.callback_xruns),
++    };
++    let client = client
++        .activate_async(notifications, process)
++        .map_err(|error| DevicePlaybackError::Unavailable(format!("cannot activate JACK client: {error}")))?;
++
++    Ok((
++        JackHandle {
++            client: Some(client),
++            input_enabled,
++            input_ring: Arc::clone(&shared.input),
++            input_channels,
++        },
++        sample_rate,
++        buffer_frames,
++        input_channels,
++    ))
++}
++
++impl JackHandle {
++    pub(super) fn enable_input(&self) {
++        self.input_ring.set_channels(self.input_channels);
++        self.input_enabled.store(true, Ordering::Release);
++    }
++
++    pub(super) fn disable_input(&self) {
++        self.input_enabled.store(false, Ordering::Release);
++        self.input_ring.set_channels(0);
++    }
++
++    pub(super) fn stop(&mut self) {
++        self.disable_input();
++        if let Some(client) = self.client.take() {
++            let _ = client.deactivate();
++        }
++    }
++}
+diff --git a/crates/audio/src/device/stream.rs b/crates/audio/src/device/stream.rs
+index 0094ef5..c070d79 100644
+--- a/crates/audio/src/device/stream.rs
++++ b/crates/audio/src/device/stream.rs
+@@ -48,6 +48,10 @@ impl LiveScalarDevice {
+             .buffer_preference()
+             .validate()
+             .map_err(buffer_preference_error)?;
++        #[cfg(feature = "jack-backend")]
++        if selector.is_some_and(|wanted| wanted.eq_ignore_ascii_case("jack")) {
++            return Self::start_jack_output(initial_generation, options);
++        }
+         if selector == Some(SILENT_OUTPUT_NAME) {
+             return Self::start_silent_with_options(
+                 SILENT_SAMPLE_RATE,
+@@ -61,6 +65,22 @@ impl LiveScalarDevice {
+         Self::start_prepared(shared, options, prepared)
+     }
+
++    #[cfg(feature = "jack-backend")]
++    fn start_jack_output(
++        initial_generation: u64,
++        options: LiveOutputOptions,
++    ) -> Result<Self, DevicePlaybackError> {
++        let shared = LiveShared::new(initial_generation);
++        let prepared = PreparedLiveOutput::jack(shared.clone(), options, &[])?;
++        if prepared.facts.sample_rate_hz() != 48_000 {
++            return Err(DevicePlaybackError::Unavailable(format!(
++                "JACK sample rate {} is not the required 48000 Hz",
++                prepared.facts.sample_rate_hz()
++            )));
++        }
++        Self::start_prepared(shared, options, prepared)
++    }
++
+     /// Live output that makes no sound: see [`SILENT_OUTPUT_NAME`].
+     pub fn start_silent(
+         sample_rate: u32,
+@@ -101,6 +121,8 @@ impl LiveScalarDevice {
+         let mut device = Self {
+             output: None,
+             input: None,
++            #[cfg(feature = "jack-backend")]
++            jack_input: false,
+             reverb_cache: std::sync::Mutex::new(vec![None; crate::scalar::MAX_ORBITS]),
+             reverb_responses: std::sync::Mutex::new(Vec::new()),
+             fx_reverb_cache: std::sync::Mutex::new(Vec::with_capacity(8)),
+@@ -202,6 +224,18 @@ impl LiveScalarDevice {
+     /// go into a ring the backend reads a little behind. The open input
+     /// closes first, and a failed open leaves the input closed.
+     pub fn open_input(&mut self, selector: Option<&str>) -> Result<String, DevicePlaybackError> {
++        #[cfg(feature = "jack-backend")]
++        if selector.is_some_and(|wanted| wanted.eq_ignore_ascii_case("jack")) {
++            if let Some(OpenOutput {
++                handle: OutputHandle::Jack(jack),
++                ..
++            }) = self.output.as_ref()
++            {
++                jack.enable_input();
++                self.jack_input = true;
++                return Ok("jack".into());
++            }
++        }
+         self.open_input_with(selector, AudioInput::open)
+     }
+
+@@ -228,10 +262,26 @@ impl LiveScalarDevice {
+     /// Close the audio input; `s("in")` voices read silence.
+     pub fn close_input(&mut self) {
+         self.input = None;
++        #[cfg(feature = "jack-backend")]
++        if let Some(OpenOutput {
++            handle: OutputHandle::Jack(jack),
++            ..
++        }) = self.output.as_ref()
++        {
++            jack.disable_input();
++        }
++        #[cfg(feature = "jack-backend")]
++        {
++            self.jack_input = false;
++        }
+         self.shared.input.set_channels(0);
+     }
+
+     pub fn input_name(&self) -> Option<&str> {
++        #[cfg(feature = "jack-backend")]
++        if self.jack_input {
++            return Some("jack");
++        }
+         self.input.as_ref().map(AudioInput::name)
+     }
+
+@@ -244,6 +294,10 @@ impl LiveScalarDevice {
+     /// Whether the open input's stream has reported an error - a device
+     /// unplugged, a driver gone - so the owner can open it again.
+     pub fn input_failed(&self) -> bool {
++        #[cfg(feature = "jack-backend")]
++        if self.jack_input {
++            return self.shared.failed.load(Ordering::Acquire);
++        }
+         self.input.as_ref().is_some_and(AudioInput::failed)
+     }
+
+@@ -297,10 +351,20 @@ impl LiveScalarDevice {
+
+     /// Stable facts used by every diagnostics projection.
+     pub fn audio_facts(&self) -> AudioStreamFacts {
+-        let host = self
+-            .host_id
+-            .as_ref()
+-            .map_or(AudioHost::Silent, |id| AudioHost::cpal(id.clone()));
++        let host = if self.name == "jack" {
++            #[cfg(feature = "jack-backend")]
++            {
++                AudioHost::Jack
++            }
++            #[cfg(not(feature = "jack-backend"))]
++            {
++                AudioHost::cpal("jack")
++            }
++        } else {
++            self.host_id
++                .as_ref()
++                .map_or(AudioHost::Silent, |id| AudioHost::cpal(id.clone()))
++        };
+         let output = AudioOutputFacts::new(
+             host,
+             self.name.clone(),
+@@ -418,6 +482,40 @@ impl PreparedLiveOutput {
+         })
+     }
+
++    #[cfg(feature = "jack-backend")]
++    fn jack(
++        shared: LiveShared,
++        options: LiveOutputOptions,
++        samples: &[(crate::sample::SampleId, crate::sample::DecodedSample)],
++    ) -> Result<Self, DevicePlaybackError> {
++        let sample_rate = 48_000;
++        let backend = Self::backend(&shared, sample_rate, options, samples)?;
++        let backend_bytes = backend.prepared_bytes();
++        let backend = Arc::new(BackendCell::new(backend));
++        let gate = Arc::new(CallbackGate::new());
++        let tripwire_baseline = tripwire::Violations::capture();
++        let (jack, sample_rate, buffer_frames, _) =
++            super::jack::open(&shared, Arc::clone(&backend), Arc::clone(&gate))?;
++        Ok(Self {
++            handle: OutputHandle::Jack(jack),
++            facts: AudioOutputFacts::new(
++                AudioHost::Jack,
++                "jack",
++                sample_rate,
++                super::jack::OUTPUT_CHANNELS as u16,
++                Some(AudioSampleFormat::F32),
++                buffer_frames,
++                Some(buffer_frames),
++            )
++            .with_buffer_preference(options.buffer_preference())
++            .with_device_period_frames(Some(buffer_frames)),
++            gate,
++            tripwire_baseline,
++            backend_bytes,
++            backend: Some(backend),
++        })
++    }
++
+     fn silent(
+         shared: LiveShared,
+         sample_rate: u32,
+@@ -486,6 +584,8 @@ impl OpenOutput {
+         match self.handle {
+             OutputHandle::Silent(mut silent) => silent.stop(),
+             OutputHandle::Native(stream) => drop(stream),
++            #[cfg(feature = "jack-backend")]
++            OutputHandle::Jack(mut jack) => jack.stop(),
+         }
+         self.backend
+     }
+diff --git a/crates/audio/src/device_facts.rs b/crates/audio/src/device_facts.rs
+index 8f31525..6c95a30 100644
+--- a/crates/audio/src/device_facts.rs
++++ b/crates/audio/src/device_facts.rs
+@@ -8,6 +8,8 @@ use crate::AudioBufferPreference;
+ pub enum AudioHost {
+     /// A native host selected through CPAL.
+     Cpal { id: Box<str> },
++    /// A native JACK client connected to an already-running JACK server.
++    Jack,
+     /// The engine's wall-clock output used when no hardware stream is open.
+     Silent,
+ }
+@@ -22,6 +24,7 @@ impl AudioHost {
+     pub const fn kind(&self) -> &'static str {
+         match self {
+             Self::Cpal { .. } => "cpal",
++            Self::Jack => "jack",
+             Self::Silent => "silent",
+         }
+     }
+@@ -30,6 +33,7 @@ impl AudioHost {
+     pub fn id(&self) -> Option<&str> {
+         match self {
+             Self::Cpal { id } => Some(id),
++            Self::Jack => Some("jack"),
+             Self::Silent => None,
+         }
+     }
+diff --git a/crates/audio/src/input.rs b/crates/audio/src/input.rs
+index d384e55..64af86b 100644
+--- a/crates/audio/src/input.rs
++++ b/crates/audio/src/input.rs
+@@ -164,6 +164,30 @@ impl InputRing {
+             .store(written + frames as u64, Ordering::Release);
+     }
+
++    /// Write planar input delivered by a JACK process callback without first
++    /// allocating an interleaved conversion buffer.
++    pub fn write_planar(&self, channels: &[&[f32]], frames: usize) {
++        if channels.is_empty() || frames == 0 {
++            return;
++        }
++        let kept = channels.len().min(MAX_INPUT_CHANNELS);
++        let written = self.written.load(Ordering::Relaxed);
++        let gain = self.gain();
++        let mut peak = 0.0f32;
++        for frame in 0..frames.min(INPUT_RING_FRAMES) {
++            let slot = ((written + frame as u64) % INPUT_RING_FRAMES as u64) as usize;
++            for channel in 0..kept {
++                let sample = channels[channel].get(frame).copied().unwrap_or(0.0) * gain;
++                peak = peak.max(sample.abs());
++                self.slots[slot * MAX_INPUT_CHANNELS + channel]
++                    .store(sample.to_bits(), Ordering::Relaxed);
++            }
++        }
++        self.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
++        self.written
++            .store(written + frames as u64, Ordering::Release);
++    }
++
+     pub fn written(&self) -> u64 {
+         self.written.load(Ordering::Acquire)
+     }
+diff --git a/crates/cli/Cargo.toml b/crates/cli/Cargo.toml
+index 8c59ec9..0c406ef 100644
+--- a/crates/cli/Cargo.toml
++++ b/crates/cli/Cargo.toml
+@@ -18,6 +18,7 @@ mp3-export = ["rustel-runtime/mp3-export"]
+ extensions = ["rustel-runtime/extensions", "rustel-studio?/extensions"]
+ opus = ["rustel-runtime/opus"]
+ device-audio = ["rustel-runtime/device-audio"]
++jack-backend = ["rustel-runtime/device-audio", "rustel-runtime/jack-backend", "rustel-studio?/jack-backend"]
+ serial = ["dep:rustel-serial", "rustel-runtime/serial", "rustel-studio?/serial"]
+ midi = ["dep:rustel-midi", "rustel-runtime/midi"]
+ gamepad = ["rustel-runtime/gamepad", "rustel-studio?/gamepad"]
+diff --git a/crates/runtime/Cargo.toml b/crates/runtime/Cargo.toml
+index 5e337c0..f67cef1 100644
+--- a/crates/runtime/Cargo.toml
++++ b/crates/runtime/Cargo.toml
+@@ -25,6 +25,7 @@ mp3-export = ["dep:mp3lame-encoder"]
+ extensions = ["dep:rustel-ext", "rustel-jsruntime/extensions"]
+ opus = ["dep:opuscule"]
+ device-audio = ["rustel-audio/device-audio"]
++jack-backend = ["rustel-audio/jack-backend"]
+ # Producer-side benchmark instrumentation. This never runs in the callback
+ # and is deliberately absent from ordinary release builds.
+ callback-census = ["rustel-core/callback-census", "rustel-scheduler/callback-census"]
+diff --git a/crates/studio/Cargo.toml b/crates/studio/Cargo.toml
+index 85d6c27..8828cb0 100644
+--- a/crates/studio/Cargo.toml
++++ b/crates/studio/Cargo.toml
+@@ -25,6 +25,7 @@ video = ["rustel-runtime/video", "dep:winit", "dep:softbuffer"]
+ osc = ["dep:rustel-osc", "rustel-runtime/osc"]
+ serial = ["dep:rustel-serial", "rustel-runtime/serial"]
+ vst = ["rustel-runtime/vst"]
++jack-backend = ["rustel-runtime/jack-backend"]
+ # Included in ordinary builds; enable the listener with the flag or Studio menu.
+ remote-control = ["dep:getrandom"]
+ # The end-to-end harness for the studio suite (`crates/studio-e2e`): a test

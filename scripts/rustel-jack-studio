@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+binary=${RUSTEL_JACK_BINARY:-"$HOME/.local/lib/rustel-jack/rustel"}
+state_dir=${XDG_STATE_HOME:-"$HOME/.local/state"}/rustel-jack
+jack_log="$state_dir/jack.log"
+
+if [[ ! -x "$binary" ]]; then
+  echo "Rustel is not installed at $binary" >&2
+  exit 1
+fi
+mkdir -p "$state_dir"
+
+if ! jack_lsp >/dev/null 2>&1; then
+  jackd -r -m -dalsa -d"${JACK_DEVICE:-hw:CARD=Digi9652,DEV=0}" \
+    -r"${JACK_SAMPLE_RATE:-48000}" -p"${JACK_PERIOD_FRAMES:-128}" \
+    -n"${JACK_PERIODS:-2}" -i"${JACK_INPUTS:-26}" -o"${JACK_OUTPUTS:-26}" \
+    >"$jack_log" 2>&1 &
+  jack_pid=$!
+  echo "$jack_pid" > "$state_dir/jack.pid"
+  for _ in {1..100}; do
+    jack_lsp >/dev/null 2>&1 && break
+    if ! kill -0 "$jack_pid" 2>/dev/null; then
+      echo "JACK exited during startup; log: $jack_log" >&2
+      sed -n '1,120p' "$jack_log" >&2 || true
+      exit 1
+    fi
+    sleep 0.1
+  done
+  jack_lsp >/dev/null 2>&1 || { echo "JACK did not become available; log: $jack_log" >&2; exit 1; }
+  echo "Started JACK for Digi9652 (pid $jack_pid)" >&2
+fi
+
+connect_if_free() {
+  local source=$1 destination=$2
+  if jack_lsp -c | awk -v p="$destination" '$0 == p { in_port=1; next } in_port && $0 ~ /^[[:space:]]/ { found=1; exit } in_port { exit } END { exit found ? 0 : 1 }'; then
+    return 0
+  fi
+  jack_connect "$source" "$destination"
+}
+
+rustel_ports_ready() {
+  local port
+  for port in rustel:out_l rustel:out_r rustel:in_0 rustel:in_1; do
+    jack_lsp | grep -Fxq "$port" || return 1
+  done
+}
+
+map_ports() {
+  for _ in {1..100}; do
+    if rustel_ports_ready; then
+      if [[ "${RUSTEL_JACK_AUTOCONNECT:-1}" == 1 ]]; then
+        connect_if_free rustel:out_l system:playback_1
+        connect_if_free rustel:out_r system:playback_2
+      for channel in {3..8}; do
+        connect_if_free "rustel:out_${channel}" "system:playback_${channel}"
+      done
+        connect_if_free system:capture_1 rustel:in_0
+        connect_if_free system:capture_2 rustel:in_1
+      fi
+      return
+    fi
+    sleep 0.1
+  done
+}
+
+# Keep Rustel attached to the caller's interactive stdin/stdout. Only the
+# independent JACK mapper runs in the background.
+map_ports &
+mapper_pid=$!
+trap 'kill "$mapper_pid" 2>/dev/null || true; wait "$mapper_pid" 2>/dev/null || true' EXIT INT TERM
+"$binary" studio --output jack --input jack --no-update-check

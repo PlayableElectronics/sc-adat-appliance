@@ -328,7 +328,7 @@
       "value_type": "amplitude",
       "unit": "dB",
       "display": "dB",
-      "default": 1.0,
+      "default": 0.251188643150958,
       "writable": true,
       "range": {
         "min": 0.0,

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+source_dir=${RUSTEL_SOURCE_DIR:-"$repo_dir/.local/rustel-source"}
+patch_file="$repo_dir/patches/rustel/0001-native-jack-backend.patch"
+
+if [[ ! -d "$source_dir/.git" ]]; then
+  git clone --branch v0.1.12 --depth 1 https://github.com/tzfm/rustel.git "$source_dir"
+fi
+
+if ! git -C "$source_dir" diff --quiet || ! git -C "$source_dir" diff --cached --quiet; then
+  echo "Rustel source has local changes: $source_dir" >&2
+  exit 1
+fi
+
+git -C "$source_dir" apply --check "$patch_file"
+git -C "$source_dir" apply "$patch_file"
+cargo build --release -p rustel --no-default-features \
+  --features device-audio,studio,jack-backend \
+  --manifest-path "$source_dir/Cargo.toml"
+
+echo "$source_dir/target/release/rustel"

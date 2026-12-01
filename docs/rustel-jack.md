@@ -1,0 +1,172 @@
+# Rustel native JACK backend on `lab`
+
+This repository carries an opt-in patch for upstream Rustel v0.1.12:
+`patches/rustel/0001-native-jack-backend.patch`.
+
+The patch adds a native `rust-jack` client backend. It does not change CPAL or
+make Rustel open the RME directly. JACK remains the owner of the ALSA device.
+
+## Installed result
+
+The verified executable is installed outside temporary directories at:
+
+```text
+~/.local/lib/rustel-jack/rustel
+```
+
+SHA-256: `f69c4521dc4b5b3a8ac90af0813f57af107104e43315866fe7af2fb22747ec46`.
+It is Rustel `0.1.12`, built from `tzfm/rustel` tag `v0.1.12` (revision
+`c45948d9b151d356287cfd0995cd8ea1723c788b`) with `device-audio,studio,jack-backend` enabled. The recovered
+source checkout is `/tmp/rustel-recon`; the patch reverse-checks cleanly
+against that checkout.
+
+## Build
+
+From a clean checkout of the pinned Rustel source:
+
+```sh
+git clone --branch v0.1.12 --depth 1 https://github.com/tzfm/rustel.git /tmp/rustel
+git -C /tmp/rustel apply /path/to/sc-adat-appliance/patches/rustel/0001-native-jack-backend.patch
+cargo build --release -p rustel --no-default-features \
+  --features device-audio,studio,jack-backend
+```
+
+The feature is deliberately opt-in. Existing CPAL builds are unchanged.
+
+## Csound status
+
+`lab` has Debian's `libcsound64-6.0` version `6.18.1` installed; it reports
+double-precision samples as required by Rustel. The launcher passes
+`--allow-csound` for trusted scores. However, the pinned Rustel `v0.1.12`
+Csound integration currently segfaults during native orchestra initialization
+on this host, including Rustel's own Csound integration test. Csound support is
+therefore not marked as working until that upstream integration fault is fixed;
+JACK-only scores remain verified.
+
+## Runtime commands
+
+From an SSH shell on `lab`, start a score with:
+
+```sh
+~/projects/sc-adat-appliance/scripts/rustel-jack-start /path/to/score.strudel
+```
+
+The equivalent short command is `rustel-jack-start` when `~/.local/bin` is on
+`PATH`. It runs:
+
+```text
+rustel play SCORE --output jack --audio-input jack --watch
+```
+
+The launcher also passes `--allow-csound` for trusted local scores. Studio
+enables the same permission at startup.
+
+The launcher first reuses a reachable JACK server. If none is running, it
+starts the verified local configuration for the RME Digi9652: 48,000 Hz, 128
+frames, 2 periods, 26 inputs, and 26 outputs. It never starts a second server
+when `jack_lsp` can reach the existing one. JACK startup can be overridden with
+`JACK_DEVICE`, `JACK_SAMPLE_RATE`, `JACK_PERIOD_FRAMES`, `JACK_PERIODS`,
+`JACK_INPUTS`, and `JACK_OUTPUTS`.
+
+By default it also maps `rustel:out_l/out_r` and `rustel:out_3`–`out_8` to
+`system:playback_1`–`system:playback_8`, and maps `system:capture_1/2` to
+`rustel:in_0/1`. Each destination is checked first; an existing connection is
+left unchanged. Set `RUSTEL_JACK_AUTOCONNECT=0` to disable these mappings.
+
+Stop Rustel from another SSH shell with:
+
+```sh
+~/projects/sc-adat-appliance/scripts/rustel-jack-stop
+```
+
+The stop command leaves JACK and the existing mixer/SuperCollider routing
+alone. Rustel's log is `~/.local/state/rustel-jack/rustel.log`; a JACK server
+started by the launcher logs to `~/.local/state/rustel-jack/jack.log`.
+
+To open Rustel Studio without supplying a score, use the interactive command:
+
+```sh
+~/projects/sc-adat-appliance/scripts/rustel-jack-studio
+```
+
+It opens the last Studio set, or a new set if none exists, with JACK output and
+input selected and applies the same safe default JACK mappings. Studio must run
+in a foreground SSH terminal; use `Ctrl-C` to close it. The launcher keeps
+Studio attached to the terminal while applying the JACK mappings in parallel.
+A file or set folder
+can optionally be supplied:
+
+```sh
+~/projects/sc-adat-appliance/scripts/rustel-jack-studio /path/to/set-or-score.strudel
+```
+
+## Actual JACK ports and connections
+
+The running application reports these ports:
+
+```text
+rustel:out_l
+rustel:out_r
+rustel:out_3
+rustel:out_4
+rustel:out_5
+rustel:out_6
+rustel:out_7
+rustel:out_8
+rustel:in_0 ... rustel:in_15
+```
+
+For the stereo return and the first two input channels:
+
+```sh
+jack_connect rustel:out_l system:playback_1
+jack_connect rustel:out_r system:playback_2
+jack_connect system:capture_1 rustel:in_0
+jack_connect system:capture_2 rustel:in_1
+```
+
+Inspect the live names and connections rather than relying on this example:
+
+```sh
+jack_lsp
+jack_lsp -c
+```
+
+The input lane mapping remains Rustel's existing `in`, `in:1`, … semantics;
+the current engine's documented 16-channel input limit is retained.
+
+The first implementation keeps the existing stereo renderer and output
+callback. It uses a preallocated JACK process state, the existing lock-free
+input ring, and the existing orbit/ducking renderer. The JACK callback does not
+allocate, perform I/O, or take a mutex. JACK must already be running; Rustel
+uses `NO_START_SERVER` and will fail clearly if it is not. The launcher handles
+the no-server case before invoking Rustel.
+
+## Verification completed on `lab`
+
+The installed binary was run against JACK2 1.9.22 and the RME Digi9652. JACK
+reported 48,000 Hz and 128 frames and exposed all 26 physical capture and
+playback ports. Rustel reported:
+
+```text
+Audio out jack · jack · 48000 Hz · 128 frames · 2.7 ms
+Audio in jack - 16 channels; s("in") plays the first, in:1 the next
+```
+
+The actual Rustel ports are `rustel:out_l`, `rustel:out_r`, and
+`rustel:out_3` through `rustel:out_8`. Rustel's main stereo mix is on
+`out_l/out_r`; its existing orbit-pair routing uses pairs 1 through 3 on
+`out_3/out_4`, `out_5/out_6`, and `out_7/out_8`. The process stayed active
+during the timed test.
+No physical listening test has been claimed: connect the return to the desired
+mixer/SuperCollider destinations and listen to the RME outputs as the final
+test. The earlier JACK log contains historical xrun lines from a prior
+container run; the Rustel verification run itself did not report a backend
+error.
+
+## Output scope
+
+The JACK adapter now requests eight output channels from Rustel's existing
+live callback. This exposes the existing orbit-pair routing without changing
+Rustel's DSP or score semantics. Pair 0 remains the main stereo mix; pairs 1,
+2, and 3 are available as the three additional stereo JACK pairs.

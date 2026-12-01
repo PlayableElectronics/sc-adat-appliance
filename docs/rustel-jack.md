@@ -1,10 +1,13 @@
 # Rustel native JACK backend on `lab`
 
-This repository carries an opt-in patch for upstream Rustel v0.1.12:
-`patches/rustel/0001-native-jack-backend.patch`.
+This repository carries two patches for upstream Rustel v0.1.12, applied in
+order:
 
-The patch adds a native `rust-jack` client backend. It does not change CPAL or
-make Rustel open the RME directly. JACK remains the owner of the ALSA device.
+- `patches/rustel/0001-native-jack-backend.patch` adds an opt-in native
+  `rust-jack` client backend. It does not change CPAL or make Rustel open the
+  RME directly. JACK remains the owner of the ALSA device.
+- `patches/rustel/0002-csound-keep-plugins-loaded.patch` fixes a segfault when
+  a Csound engine is destroyed. See [Csound status](#csound-status).
 
 ## Installed result
 
@@ -14,11 +17,12 @@ The verified executable is installed outside temporary directories at:
 ~/.local/lib/rustel-jack/rustel
 ```
 
-SHA-256: `8996437ad5ee0a29c7b3c627a7c6daf14ca5d5be8327b1c94b50d6c972bacfa0`.
+SHA-256: `0d77ac8b82139511731e44cf1b65ec6a11fe44b23d267920287625122faaf5a9`.
 It is Rustel `0.1.12`, built from `tzfm/rustel` tag `v0.1.12` (revision
-`c45948d9b151d356287cfd0995cd8ea1723c788b`) with `device-audio,studio,jack-backend` enabled. The recovered
-source checkout is `/tmp/rustel-recon`; the patch reverse-checks cleanly
-against that checkout.
+`c45948d9b151d356287cfd0995cd8ea1723c788b`) plus both patches, with
+`device-audio,studio,jack-backend` enabled. The source checkout and its build
+cache are at `~/src/rustel-recon` on the SSD. Do not keep them in `/tmp`: it is
+a RAM-backed tmpfs, and the build cache alone filled it.
 
 ## Build
 
@@ -27,21 +31,48 @@ From a clean checkout of the pinned Rustel source:
 ```sh
 git clone --branch v0.1.12 --depth 1 https://github.com/tzfm/rustel.git /tmp/rustel
 git -C /tmp/rustel apply /path/to/sc-adat-appliance/patches/rustel/0001-native-jack-backend.patch
+git -C /tmp/rustel apply /path/to/sc-adat-appliance/patches/rustel/0002-csound-keep-plugins-loaded.patch
 cargo build --release -p rustel --no-default-features \
   --features device-audio,studio,jack-backend
 ```
 
 The feature is deliberately opt-in. Existing CPAL builds are unchanged.
+`scripts/build-rustel-jack` performs these steps and applies every patch in
+`patches/rustel/` in name order.
 
 ## Csound status
 
 `lab` has Debian's `libcsound64-6.0` version `6.18.1` installed; it reports
 double-precision samples as required by Rustel. The launcher passes
-`--allow-csound` for trusted scores. However, the pinned Rustel `v0.1.12`
-Csound integration currently segfaults during native orchestra initialization
-on this host, including Rustel's own Csound integration test. Csound support is
-therefore not marked as working until that upstream integration fault is fixed;
-JACK-only scores remain verified.
+`--allow-csound` for trusted scores. Csound scores work with patch 0002.
+
+Cause of the earlier segfault: Csound loads every plugin in
+`/usr/lib/x86_64-linux-gnu/csound/plugins64-6.0`. One of them, `libpy.so` from
+`csound-plugins` (the Python opcodes), pulls in `libpython3.13`, which
+registers a thread-exit destructor. `csoundDestroy` unloads the plugins, and
+libpython goes with them. When Rustel's `csound` worker thread then exited,
+glibc called the destructor in unmapped memory and the process crashed with
+SIGSEGV. It happened whenever an engine was dropped: at the end of an export,
+on a `--watch` reload that replaced the orchestra, and on stop. Orchestra
+initialization itself was not at fault.
+
+The patch marks every library loaded in the process `RTLD_NODELETE` just
+before an engine is destroyed, so unloading the plugins leaves their code
+mapped. It applies on Linux only and is not specific to Python, so any other
+plugin with the same pattern is covered too. The upstream crate still has the
+bug as of v0.1.12.
+
+Verified on `lab` with the patched build:
+
+- a minimal `.csound("triangle")` score and a custom `loadCSound` orchestra
+  (`vco2`, `moogladder`) export with exit status 0 and non-silent audio, using
+  the default plugin directory with `libpy.so` present;
+- a live JACK run, with outputs left unconnected, survived start, two
+  `--watch` orchestra reloads and stop;
+- Rustel's own Csound integration tests (`rustel-runtime --test csound`) pass.
+
+Without the patch, an alternative workaround is to point `OPCODE6DIR64` at a
+copy of the plugin directory without `libpy.so`.
 
 ## Runtime commands
 

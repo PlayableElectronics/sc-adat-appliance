@@ -1,0 +1,82 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 5c0f3d5..6c3881a 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4475,6 +4475,7 @@ dependencies = [
+ name = "rustel-csound"
+ version = "0.1.12"
+ dependencies = [
++ "libc",
+  "libloading 0.8.9",
+  "rustel-audio",
+  "tempfile",
+diff --git a/crates/csound/Cargo.toml b/crates/csound/Cargo.toml
+index 5db1e37..d7c3f4d 100644
+--- a/crates/csound/Cargo.toml
++++ b/crates/csound/Cargo.toml
+@@ -11,6 +11,9 @@ description = "Native Csound instruments for the Rustel audio engine"
+ rustel-audio = { path = "../audio" }
+ libloading = "0.8"
+ 
++[target.'cfg(target_os = "linux")'.dependencies]
++libc = "0.2"
++
+ [dev-dependencies]
+ rustel-audio = { path = "../audio", features = ["test-support"] }
+ tempfile = "3"
+diff --git a/crates/csound/src/engine.rs b/crates/csound/src/engine.rs
+index 28bdfcc..aabc391 100644
+--- a/crates/csound/src/engine.rs
++++ b/crates/csound/src/engine.rs
+@@ -292,8 +292,51 @@ impl Engine {
+     }
+ }
+ 
++/// Keeps every shared library now mapped in the process loaded until exit.
++///
++/// `csoundDestroy` unloads the opcode plugins Csound opened at startup. A
++/// plugin, or a library it pulls in such as libpython for the `py` opcodes,
++/// can register a thread-specific-data destructor. glibc runs that destructor
++/// when the engine thread exits, after the library has been unmapped, and the
++/// process crashes. `RTLD_NODELETE` makes the later `dlclose` leave the code
++/// mapped. Every engine loads the same plugins, so keeping them costs no more
++/// memory than a running engine already holds.
++#[cfg(target_os = "linux")]
++fn pin_loaded_libraries() {
++    unsafe extern "C" fn collect(
++        info: *mut libc::dl_phdr_info,
++        _size: libc::size_t,
++        names: *mut c_void,
++    ) -> c_int {
++        let names = unsafe { &mut *names.cast::<Vec<CString>>() };
++        let name = unsafe { (*info).dlpi_name };
++        if !name.is_null() && unsafe { *name } != 0 {
++            names.push(unsafe { CStr::from_ptr(name) }.to_owned());
++        }
++        0
++    }
++    let mut names: Vec<CString> = Vec::new();
++    // Collect first: dlopen must not run while dl_iterate_phdr holds the
++    // loader lock.
++    unsafe { libc::dl_iterate_phdr(Some(collect), (&raw mut names).cast()) };
++    for name in names {
++        // RTLD_NOLOAD only finds an already loaded library. The reference it
++        // adds is deliberately never released.
++        unsafe {
++            libc::dlopen(
++                name.as_ptr(),
++                libc::RTLD_LAZY | libc::RTLD_NOLOAD | libc::RTLD_NODELETE,
++            )
++        };
++    }
++}
++
++#[cfg(not(target_os = "linux"))]
++fn pin_loaded_libraries() {}
++
+ impl Drop for Engine {
+     fn drop(&mut self) {
++        pin_loaded_libraries();
+         // No other thread can reach this handle.
+         unsafe {
+             (self.api.cleanup)(self.handle);

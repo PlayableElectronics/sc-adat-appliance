@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source_dir=${RUSTEL_SOURCE_DIR:-"$repo_dir/.local/rustel-source"}
-patch_file="$repo_dir/patches/rustel/0001-native-jack-backend.patch"
+patch_dir="$repo_dir/patches/rustel"
 
 if [[ ! -d "$source_dir/.git" ]]; then
   git clone --branch v0.1.12 --depth 1 https://github.com/tzfm/rustel.git "$source_dir"
@@ -14,8 +14,11 @@ if ! git -C "$source_dir" diff --quiet || ! git -C "$source_dir" diff --cached -
   exit 1
 fi
 
-git -C "$source_dir" apply --check "$patch_file"
-git -C "$source_dir" apply "$patch_file"
+# Apply every patch in name order: 0001 JACK backend, 0002 Csound fix, ...
+for patch_file in "$patch_dir"/[0-9][0-9][0-9][0-9]-*.patch; do
+  git -C "$source_dir" apply --check "$patch_file"
+  git -C "$source_dir" apply "$patch_file"
+done
 cargo build --release -p rustel --no-default-features \
   --features device-audio,studio,jack-backend \
   --manifest-path "$source_dir/Cargo.toml"

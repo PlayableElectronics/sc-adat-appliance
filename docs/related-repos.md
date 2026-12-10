@@ -14,6 +14,8 @@ repository in that repository.
 | Repository | Role in the system | Interface to this repo | Docs here |
 |---|---|---|---|
 | [PlayableElectronics/sc-adat-appliance](https://github.com/PlayableElectronics/sc-adat-appliance) | This repo: central knowledge base, appliance OS, mixer, payloads | — | [README.md](README.md) |
+| [reverbrick/brickcollider](https://github.com/reverbrick/brickcollider) | **Primary sibling.** A pocket SuperCollider instrument on the TrimUI Brick. It runs native `scsynth` 3.11.2 over JACK at 48 kHz/128 frames, uses a Rust front end with 16-parameter pages, and compiles `.scd` patches on the device. | Same SuperCollider patch and JACK model at handheld scale. Also uses the 16-knob OpenDeck MIDI controller. | — |
+| [reverbrick/bricklive](https://github.com/reverbrick/bricklive) | glicol livecoding on the TrimUI Brick, edited from a dictionary with the d-pad. Shares BrickCollider's screen, button and build code. | Vendors a patched glicol engine. | — |
 | [PlayableElectronics/usbmidi-over-espnow](https://github.com/PlayableElectronics/usbmidi-over-espnow) | Wireless USB-MIDI bridge on two M5Stack AtomS3 Lite boards | Class-compliant USB-MIDI | [project-context.md](overview/project-context.md#verified-computer-and-audio-hardware) |
 
 ## Upstream projects this repo builds on or patches

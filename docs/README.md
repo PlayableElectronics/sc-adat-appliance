@@ -13,6 +13,7 @@ folder. When documents disagree, see [Which document wins](#which-document-wins)
 | [overview/architecture.md](overview/architecture.md) | The production runtime boundary and the Debian/container/Buildroot split. |
 | [overview/performance-realization-engine.md](overview/performance-realization-engine.md) | Product direction: role-based, deterministic song programs. |
 | [related-repos.md](related-repos.md) | Other repositories that belong to this system. |
+| [inventory/studio-hardware-inventory.md](inventory/studio-hardware-inventory.md) | The gear on hand. Check it before suggesting anything new to buy. |
 | [../AGENTS.md](../AGENTS.md) | Safety rules and the boundaries every agent must respect. |
 
 ## Topics
@@ -51,6 +52,10 @@ folder. When documents disagree, see [Which document wins](#which-document-wins)
 - [../control/chataigne/README.md](../control/chataigne/README.md): the Chataigne project itself
 - [../control/norns/README.md](../control/norns/README.md): norns OSC controller
 - The mixer control contract is [`control/mixer-control-contract.json`](../control/mixer-control-contract.json).
+
+### `inventory/`: what is owned
+- [studio-hardware-inventory.md](inventory/studio-hardware-inventory.md): music gear, mixers, interfaces, outboard and studio notes. A working list from ChatGPT conversations, not yet verified.
+- An electronics inventory (MCUs, dev boards, FPGAs, Daisies, modules) is planned and goes here too.
 
 ### `roadmap/`: future milestones and ideas
 - [milestone-live-console-and-offline-mix-analysis.md](roadmap/milestone-live-console-and-offline-mix-analysis.md)

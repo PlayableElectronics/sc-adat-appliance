@@ -1,0 +1,27 @@
+# Related repositories
+
+This repository is the central knowledge base for the SC-ADAT system. Other
+repositories that are part of the system are registered here, so a human or
+agent can find them from one place.
+
+When you add a repository, give it a row, say how it relates, and link the
+documents here that depend on it. Keep design knowledge that spans
+repositories in this repository's `docs/`. Keep knowledge specific to one
+repository in that repository.
+
+## Owned repositories
+
+| Repository | Role in the system | Interface to this repo | Docs here |
+|---|---|---|---|
+| [PlayableElectronics/sc-adat-appliance](https://github.com/PlayableElectronics/sc-adat-appliance) | This repo: central knowledge base, appliance OS, mixer, payloads | — | [README.md](README.md) |
+| [PlayableElectronics/usbmidi-over-espnow](https://github.com/PlayableElectronics/usbmidi-over-espnow) | Wireless USB-MIDI bridge on two M5Stack AtomS3 Lite boards | Class-compliant USB-MIDI | [project-context.md](overview/project-context.md#verified-computer-and-audio-hardware) |
+
+## Upstream projects this repo builds on or patches
+
+| Project | Use | Pin or patch |
+|---|---|---|
+| [tzfm/rustel](https://github.com/tzfm/rustel) | Live-coding engine run against JACK | v0.1.12 plus `patches/rustel/` |
+| [supercollider/supercollider](https://github.com/supercollider/supercollider) | `scsynth`, `sclang`, `supernova` | 3.13.0, in `package/supercollider-headless/` |
+| [buildroot/buildroot](https://github.com/buildroot/buildroot) | Appliance OS factory | 2025.02.9, in `containers/buildroot/Dockerfile` |
+| [monome/norns](https://github.com/monome/norns) | External OSC controller | [control/norns](../control/norns/README.md) |
+| [OlekMazur/disasm51](https://github.com/OlekMazur/disasm51) | Dyaxis 8051 firmware analysis | [dyaxis/analysis](../dyaxis/analysis/README.md) |

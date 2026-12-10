@@ -1,6 +1,6 @@
 # Payload workflow
 
-The Dell is operated in one boot mode at a time. Codex, the repository,
+The Dell is operated in one boot mode at a time. Coding agents, the repository,
 Docker, sclang, JACK, scsynth and the physical Digi9652 all run on the Dell
 while Debian is booted. The Mac is only an SSH client and is not required for
 building or deploying payloads.

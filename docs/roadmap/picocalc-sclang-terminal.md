@@ -313,7 +313,27 @@ framed (see the terminal repo's `PROTOCOL.md`).
 - **Uploading the calc program from the Brick works:**
   `picoterm.sh upload /mnt/SDCARD/picoterm/picoterm.bas` uploaded 392 lines,
   verified them with `LIST ALL`, ran them, and picoterm reconnected by itself.
-- **Not done yet:** starting picoterm without adb. It still needs
-  `picoterm.sh start` over adb after BrickCollider starts. That needs a hook in
-  BrickCollider's launcher (`bc ui` / the Tools pak), which lives in the
-  BrickCollider repo.
+- **Autostart (done):** BrickCollider's Tools launcher starts
+  `/mnt/SDCARD/picoterm/picoterm.sh` when it exists, and stops it on quit
+  (reverbrick/brickcollider PR #2, merged; CI build passed). Daniel tested it
+  from Tools → BrickCollider.
+- **Phase 3 done (2026-12-14).**
+
+### After Phase 3: one-line tracks (2026-12-14)
+
+- Typing SuperCollider on the PicoCalc is slow, so picoterm got a Tidal/Strudel-
+  style grammar (`brick/mini.scd`): `d1 bd ~ sd ~`, `bass 0 3 <5 7>`,
+  `tempo`, `scale`, `hush`, `stop`/`play`, `tracks`, `set`. Each line is one
+  track (a `Pdef` with one-cycle quant). Any other line stays SuperCollider,
+  routed by sclang's interpreter `preProcessor`, which `interpretPrintCmdLine`
+  applies in 3.11.
+- The mini-notation parser is the **Pmini** quark (j0py, GPL), checked to
+  compile and run on the Brick's sclang 3.11.2. It isn't vendored:
+  `tools/install-brick.sh` fetches a pinned, reviewed commit into
+  `/mnt/SDCARD/picoterm/Extensions`, which only picoterm's sclang loads (its
+  own `-l` config). Pmini is lenient: typos tend to play odd rhythms rather
+  than raise errors.
+- Sounds: a starter kit of synths (bd sd hh oh cp rim lt mt ht cb; bass lead
+  pad pluck bell). No samples yet.
+- Three tracks next to `bc_perf` at 128×3: scsynth about 25% (from 19.5%),
+  0 xruns. Daniel tried it from the PicoCalc: OK.

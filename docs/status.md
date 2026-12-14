@@ -47,10 +47,17 @@ The near-term items are:
 2. Deterministic RME clock status/set and boot-time verification.
 3. The real 16-in/16-out physical test.
 
+## Ready to pick up
+
+- **PicoCalc sclang terminal for BrickCollider.** Start with Phase 0 of
+  [picocalc-sclang-terminal.md](roadmap/picocalc-sclang-terminal.md).
+
 ## Recent work
 
 | Date | Work |
 |---|---|
+| 2026-12-14 | Portable performance ecosystem direction; PicoCalc sclang terminal plan |
+| 2026-12-10 | Knowledge base restructure; studio hardware inventory |
 | 2026-12-01 | Rustel native JACK backend, eight outputs, Csound segfault fix |
 | 2026-11-01 | Native Rust ADAT live summing processor; offline AW2816 MIDI foundation |
 | 2026-10-02 | Stereo recording, group processing, kick ducking; recorder acceptance checks |

@@ -62,6 +62,7 @@ folder. When documents disagree, see [Which document wins](#which-document-wins)
 - [milestone-live-console-and-offline-mix-analysis.md](roadmap/milestone-live-console-and-offline-mix-analysis.md)
 - [milestone-virtual-dyaxis-control-surface.md](roadmap/milestone-virtual-dyaxis-control-surface.md)
 - [instrument-ideas.md](roadmap/instrument-ideas.md): experimental directions, not requirements
+- [picocalc-sclang-terminal.md](roadmap/picocalc-sclang-terminal.md): PicoCalc as an sclang terminal for BrickCollider. **Ready to pick up.**
 
 ### Outside `docs/`
 These areas keep their own documentation next to their code:

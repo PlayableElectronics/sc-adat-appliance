@@ -10,5 +10,5 @@ grep -Fq 'xrun delta=' "$S"; grep -Fq 'JACK alive' "$S"; grep -Fq 'scsynth alive
 grep -Fq 'var freqs = (200, 250 .. 1350)' "$T"
 test "$(grep -o 'SinOsc' "$T" | wc -l)" -ge 2
 grep -Fq 'Out.ar(0' "$T"; grep -Fq 'Out.ar(output' "$T"
-test "$(awk '{for(i=1;i<=NF;i++)if($i~/Hz/)n++}END{print n+0}' "$ROOT/docs/adat-output-testing.md")" -ge 3
+test "$(awk '{for(i=1;i<=NF;i++)if($i~/Hz/)n++}END{print n+0}' "$ROOT/docs/hardware/adat-output-testing.md")" -ge 3
 echo 'PASS tone-test mapping, safety, lifecycle, scan and documentation checks'

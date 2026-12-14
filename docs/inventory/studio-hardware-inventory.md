@@ -1,6 +1,7 @@
 # Studio hardware inventory
 
 Compiled 10 December 2026 from equipment discussed in ChatGPT conversations.
+Corrected the same day against Daniel's repositories: two maker names fixed, and items those repositories show to be in use added or confirmed.
 
 > Working inventory, not a physically verified asset register. Items marked **considered**, **planned**, or **ownership unconfirmed** must not be treated as confirmed purchases. Exact models and current configurations should be checked.
 
@@ -8,9 +9,9 @@ Compiled 10 December 2026 from equipment discussed in ChatGPT conversations.
 
 - **Elektron Analog Keys** — Synthesizer; part of the main hardware setup.
 - **Elektron Octatrack** — Sampler/sequencer; intended for clocked playback of prepared stereo recordings. We discussed reading BPM from filenames.
-- **Elektron SP-404MKII** — Sampler/effects instrument.
+- **Roland SP-404MKII** — Sampler/effects instrument.
 - **Roland SP-404A** — Earlier-generation SP-404 in the setup.
-- **Shruthi** — DIY/digital-analogue hybrid synthesizer.
+- **Mutable Instruments Shruthi** — DIY digital/analogue hybrid synthesizer.
 - **Dreadbox Typhon** — Synthesizer.
 - **norns Shield** — Programmable sound instrument / experimental music computer.
 - **Make Noise 0-Coast** — Semi-modular synthesizer.
@@ -20,7 +21,7 @@ Compiled 10 December 2026 from equipment discussed in ChatGPT conversations.
 - **NerdSEQ** — Tracker/sequencer; central MIDI/CV and clock conversion point in the current workflow.
 - **1010music Bitbox Micro** — Eurorack sampler; target for prepared sample-bank exports.
 - **Oneiroi** — Eurorack sound module.
-- **3ms Ensemble Oscillator** — Eurorack oscillator.
+- **4ms Ensemble Oscillator** — Eurorack oscillator.
 - **Queen of Pentacles** — Eurorack drum voice.
 - **Brains** — Eurorack module.
 - **Syntaxis VCO** — Eurorack oscillator.
@@ -78,11 +79,24 @@ Compiled 10 December 2026 from equipment discussed in ChatGPT conversations.
 ## Computing, DIY and control hardware
 
 - **Dell OptiPlex 7010** — Host computer for the SC-ADAT appliance; notes specify Intel Core i7-3770S, 16 GB RAM and RME Digi9652.
-- **Arduino Nano** — Used in a DIY keyboard/trackball-to-USB-serial controller experiment.
-- **DIY controller** — 16 knobs and 4 buttons; intended for tactile control of software instruments and the appliance.
+- **Arduino Nano (×2)** — One bridges the Dyaxis ADB keyboard/trackball to USB serial. The second is a passive Dyaxis RS-422 capture (`dyaxis/host/NANO_RS422_CAPTURE.md`).
+- **OpenDeck "pico_pe" controller** (Shantea Controls) — 16 knobs with 14-bit CC (CC 0–15 plus LSBs on CC 32–47) and 4 buttons. Plays BrickCollider; also intended for the appliance. Configured with Daniel's OpenDeck/OpenDeckUI forks.
 - **Dyaxis controller** — Two RS-422 ports plus network connection, as discussed.
 - **STM32G071CBT6** and **ST-Link** — Heater-controller development target and programmer/debugger; not studio audio equipment.
-- **TrimUI Brick** — Handheld Linux platform being explored as a dedicated music instrument; desired direction includes physical encoders, landscape display and external USB audio. Not counted as confirmed studio audio hardware.
+- **TrimUI Brick** — Owned. A handheld Linux instrument (Allwinner A133) running NextUI. It runs BrickCollider (native `scsynth` over JACK) and BrickLive (glicol). Directions still open: physical encoders, a landscape display and external USB audio.
+- **M5Stack AtomS3 Lite (×2)** — Wireless USB-MIDI bridge over ESP-NOW (PlayableElectronics/usbmidi-over-espnow), flashed and verified 2026-09-24.
+- **Daisy Seed Rev 5 in a GuitarPedal1590b** — Guitar pedal running the Owlsy firmware (reverbrick/owlsy) with OWL patches loaded over USB MIDI.
+- **Raspberry Pi "lab Pi"** (`daisies.local`) — Builds and flashes the Daisy for the bass-tracker work and reads its USB serial output; model not recorded.
+
+## Electronics evidenced by repositories (move to the electronics inventory)
+
+The planned electronics inventory will hold these. They are listed here so they are not forgotten.
+
+- **Milk-V Duo** (64 MB) — Music Lab Controller and RtPdRiscV.
+- **iCEBreaker** (iCE40UP5K FPGA) — iCEBreaker DSP oscillator bank.
+- **ClockworkPi PicoCalc** — Orca-PicoCalc.
+- **Raspberry Pi 3B+** — BarePD.
+- **PCM5102A I2S DAC boards** — Used with the iCEBreaker and BarePD.
 
 ## Software and systems in the studio workflow
 
@@ -115,5 +129,6 @@ Compiled 10 December 2026 from equipment discussed in ChatGPT conversations.
 - Confirm which considered converters and stageboxes were eventually purchased: Ferrofish models, AudioFuse iN, Behringer S16 and Behringer CU1A.
 - Confirm exact models for Audient amplifiers, BVL DJ mixer, Sochor tape delays, PDD501, Altair CN-220 and Perfect Pitch.
 - Confirm current DDA Forum channel count and master-section/matrix configuration.
+- Confirm makers/models for Brains, Queen of Pentacles, Syntaxis VCO and Perfect Pitch.
 - Add monitor speakers, microphones, DI boxes, pedals, cables, patchbays and other equipment not captured in the conversations summarized here.
 - Keep planned/considered items separate from confirmed owned equipment; this is not yet an audited asset register.

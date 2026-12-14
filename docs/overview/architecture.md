@@ -57,7 +57,7 @@ capabilities and MUST follow this same minimal-runtime rule.
 A normal writable Debian installation provides:
 
 - Docker Engine;
-- Git and Codex;
+- Git and coding agents (Claude Code, Codex);
 - hardware inspection and diagnostic tools;
 - GRUB, filesystem and deployment utilities;
 - access to the RME DIGI9652, USB programmers and Dyaxis Nano bridge;
@@ -148,7 +148,7 @@ That Buildroot integration is deliberately not part of this change.
 
 ## SC-ADAT payload ownership
 
-The Dell has one active boot mode at a time. While Debian is booted, Codex,
+The Dell has one active boot mode at a time. While Debian is booted, coding agents,
 the checkout, the pinned Docker development environment, sclang, JACK,
 scsynth and the physical DIGI9652 are all operated locally on that Dell.
 Compiled payloads are promoted to the shared data filesystem. While Buildroot

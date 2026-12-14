@@ -4,14 +4,14 @@
 > role-based performance realization engine, not a conventional console clone.
 > The current mixer is its low-level renderer. The accepted performance,
 > authoring, recording and clock contract is documented in
-> [performance-realization-engine.md](performance-realization-engine.md) and
+> [performance-realization-engine.md](../overview/performance-realization-engine.md) and
 > takes precedence where this earlier milestone assumes routine live fader or
 > channel-strip operation.
 
 ## Relationship to the Production Runtime Boundary
 
 This milestone is subordinate to the normative boundary in
-[architecture.md](architecture.md#production-runtime-boundary--architectural-decision).
+[architecture.md](../overview/architecture.md#production-runtime-boundary--architectural-decision).
 The final appliance MUST use SuperCollider as the sole live authority and
 normal stereo MUST be headless. Python, Chataigne, a Mac, a web interface, an
 automation engine and a network are not normal-stereo runtime requirements.

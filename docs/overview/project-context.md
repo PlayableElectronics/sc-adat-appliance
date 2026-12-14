@@ -28,7 +28,7 @@ programs, dry audio plus clock/event recording, virtual soundcheck, shared vocal
 effects, later offline mix analysis, and eventually the Studer Dyaxis II
 control surface. The intended final performance requires no routine live fader
 riding after calibration, review and approval. See
-`docs/performance-realization-engine.md` for the current product direction.
+`docs/overview/performance-realization-engine.md` for the current product direction.
 
 ## Verified computer and audio hardware
 
@@ -98,7 +98,7 @@ ADAT3 expansion hardware is added and verified. Keep the software data model
 Writable Debian is the development, build, hardware-test and recovery system.
 It owns:
 
-- Codex and Git;
+- coding agents (Claude Code, Codex) and Git;
 - Docker Engine and Compose;
 - direct access to the DIGI9652;
 - SuperCollider development through pinned containers;
@@ -288,7 +288,7 @@ processing when justified. Avoid audible ducking and pumping.
 ## Control and automation architecture
 
 The agreed decision is recorded in
-`docs/sc-adat-control-architecture-decision.md`.
+`docs/decisions/sc-adat-control-architecture-decision.md`.
 
 Responsibilities:
 

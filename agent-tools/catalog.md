@@ -129,8 +129,8 @@ Authoritative sources:
   https://buildroot.org/downloads/manual/manual.html
 - Linux kernel: https://github.com/torvalds/linux
 
-The repository's `AGENTS.md`, `docs/architecture.md` and
-`docs/container-build.md` already form the beginning of our own appliance
+The repository's `AGENTS.md`, `docs/overview/architecture.md` and
+`docs/platform/container-build.md` already form the beginning of our own appliance
 skill. A later skill should cover reproducible container builds, BR2_EXTERNAL,
 headless SuperCollider packaging, RAM-root generation, release manifests,
 non-destructive GRUB candidate boots and A/B deployment safety.

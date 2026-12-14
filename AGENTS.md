@@ -2,6 +2,14 @@
 
 Work toward a reproducible, measured audio appliance.
 
+## Knowledge base
+
+Start at [`docs/README.md`](docs/README.md), the knowledge map, and
+[`docs/status.md`](docs/status.md), the current state. Follow the "Adding
+knowledge" rules there. Update `docs/status.md` in the same commit as work that
+changes it. Related repositories are registered in
+[`docs/related-repos.md`](docs/related-repos.md).
+
 ## Architectural boundaries
 
 - Debian is the writable development, recovery, hardware-inspection and
@@ -17,7 +25,7 @@ Work toward a reproducible, measured audio appliance.
   validates artifacts and writes only an explicitly selected inactive slot.
 - Do not install a compiler or project toolchain directly on Debian when it
   belongs in a project container. Host packages are limited to Docker, Git,
-  Codex, GRUB/storage tools, hardware diagnostics and deployment necessities.
+  coding agents (Claude Code, Codex), GRUB/storage tools, hardware diagnostics and deployment necessities.
 - Before writing an appliance slot, support two pre-release gates:
   1. a fast Debian staging run of the produced scsynth/plugins against the real
      DIGI9652;

@@ -66,6 +66,10 @@ User-confirmed current state:
   coordinate modular gear, MIDI devices and SP-404MK2.
 - BrickCollider currently lacks `sclang`. Do not conflate `scsynth` (the audio
   server) with `sclang` (the SuperCollider language interpreter).
+  *Note (2026-12-14):* BrickCollider does bundle a headless `sclang` 3.11.2,
+  but only to compile `.scd` patches on demand. What it lacks is an
+  interactive `sclang`. See
+  [picocalc-sclang-terminal.md](../roadmap/picocalc-sclang-terminal.md).
 - Do not assume arbitrary SuperCollider source can currently be evaluated on
   Brick.
 - Do not make porting Rustel to Brick the default plan; BrickCollider is the

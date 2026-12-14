@@ -62,7 +62,7 @@ one-shot GRUB entry after its gates pass.
 - `supercollider/` — startup code, SynthDefs, tests, and examples
 - `live-processor/` — separate native Rust 8-in/2-out role-aware live processor
 - `scripts/` — build, deployment, hardware, audio, and latency tooling
-- `docs/` — architecture, storage, routing, deployment, and measurements
+- `docs/` — the knowledge base; start at [`docs/README.md`](docs/README.md) and [`docs/status.md`](docs/status.md)
 - `lab` — canonical human/agent command dispatcher
 
 Buildroot itself is not vendored. The pinned Docker builder is the only

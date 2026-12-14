@@ -4,7 +4,7 @@
 
 Run `scripts/collect-hardware-baseline` from Debian and save its output outside
 Git. Review it for identifiers before committing selected facts to
-`docs/hardware-baseline.md`.
+`docs/hardware/hardware-baseline.md`.
 
 ## Audio baseline
 

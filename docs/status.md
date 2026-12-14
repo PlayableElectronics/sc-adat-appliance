@@ -49,8 +49,15 @@ The near-term items are:
 
 ## Ready to pick up
 
-- **PicoCalc sclang terminal for BrickCollider.** Start with Phase 0 of
-  [picocalc-sclang-terminal.md](roadmap/picocalc-sclang-terminal.md).
+- **PicoCalc sclang terminal for BrickCollider.** Phases 0–3 done. The
+  PicoCalc runs an MMBasic terminal on its stock PicoMite firmware and plugs
+  into the Brick's second USB port (CH340). The bridge runs inside the Brick's
+  sclang, BrickCollider's Tools launcher starts it, and one-line Tidal-style
+  tracks (`d1 bd ~ sd ~`) make live coding practical. 0 xruns next to the
+  running BrickCollider. Code:
+  [reverbrick/picocalc-sclang-terminal](https://github.com/reverbrick/picocalc-sclang-terminal).
+  Plan and findings:
+  [picocalc-sclang-terminal.md](roadmap/picocalc-sclang-terminal.md#findings).
 
 ## Recent work
 

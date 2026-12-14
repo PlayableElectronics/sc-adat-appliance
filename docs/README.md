@@ -22,6 +22,7 @@ folder. When documents disagree, see [Which document wins](#which-document-wins)
 - [project-context.md](overview/project-context.md): canonical high-level handoff
 - [architecture.md](overview/architecture.md): production runtime boundary, machine identities, build/boot flow
 - [performance-realization-engine.md](overview/performance-realization-engine.md): four-layer product model
+- [portable-performance-ecosystem.md](overview/portable-performance-ecosystem.md): the appliance, the Brick running BrickCollider, and norns as one ecosystem (exploratory, 2026-12-14)
 
 ### `decisions/`: agreed decisions
 - [README.md](decisions/README.md): index of every decision, including those recorded inside other docs

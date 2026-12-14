@@ -49,8 +49,15 @@ The near-term items are:
 
 ## Ready to pick up
 
-- **PicoCalc sclang terminal for BrickCollider.** Start with Phase 0 of
-  [picocalc-sclang-terminal.md](roadmap/picocalc-sclang-terminal.md).
+- **PicoCalc sclang terminal for BrickCollider.** Phases 0, 1 and 2 done;
+  Phase 3 working (PicoCalc on the Brick, bridge in the Brick's sclang);
+  autostart from BrickCollider is still open. The terminal is an MMBasic program on the stock PicoMite firmware,
+  linked over the PicoCalc's mainboard USB-C (CH340), which the Brick's kernel
+  supports. A persistent sclang fits next to the running BrickCollider with 0
+  xruns. The bridge runs on `lab` and drives the Brick's own sclang over adb.
+  The code is in `~/projects/picocalc-sclang-terminal` (local only for
+  now). See
+  [picocalc-sclang-terminal.md](roadmap/picocalc-sclang-terminal.md#findings).
 
 ## Recent work
 

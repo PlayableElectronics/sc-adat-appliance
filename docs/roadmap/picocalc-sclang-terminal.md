@@ -121,7 +121,7 @@ framed (see the terminal repo's `PROTOCOL.md`).
 |---|---|
 | This plan, findings, appliance-side bridge | `PlayableElectronics/sc-adat-appliance` (this repo) |
 | Brick-side `sclang` REPL service | [reverbrick/brickcollider](https://github.com/reverbrick/brickcollider) |
-| PicoCalc terminal (MMBasic program, bridges, mini grammar) | [reverbrick/picocalc-sclang-terminal](https://github.com/reverbrick/picocalc-sclang-terminal) (private) |
+| PicoCalc terminal (MMBasic program, bridges, mini grammar) | [reverbrick/picocalc-sclang-terminal](https://github.com/reverbrick/picocalc-sclang-terminal) |
 
 ## For Claude picking this up
 

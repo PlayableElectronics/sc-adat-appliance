@@ -19,6 +19,12 @@ adb push ~/src/rustel-recon/target-brick/aarch64-unknown-linux-gnu/release/ruste
 - `midi` is required: v0.1.12 does not compile `device-audio` without it.
 - Patch 0003 adds `RUSTEL_JACK_CONNECT`, because the Brick has no `jack_connect`.
 - Patch 0004 adds the `light-reverb` feature. Builds without it are unchanged.
+- Patch 0005 sends an orbit to another stereo pair of the output. The live engine
+  always had that routing, but only the Studio used it, and `.channels("3:4")` in a
+  score doesn't reach the other JACK ports. `RUSTEL_ORBIT_OUTPUTS=1:1,2:2` sets it
+  from the start (orbit:pair, pair 0 is the main one); while rustel plays,
+  `{"ui_control":{"version":1,"kind":"orbit_output","orbit":1,"pair":1}}` on stdin
+  changes it at the next block.
 
 ## Run (BrickCollider started from Tools)
 
@@ -33,7 +39,8 @@ export RUSTEL_JACK_CONNECT=system:playback_1,system:playback_2
 `samples("local:")` in the score uses the Dirt-Samples on the card. This route
 bypasses BrickCollider's limiter and LEVEL. To go through them, use
 `SuperCollider:in_1,SuperCollider:in_2` and a synth that passes the inputs on, as
-picoterm does (needs a BrickCollider that starts scsynth with `-i 2`).
+picoterm does (needs a BrickCollider that starts scsynth with `-i 2`, or `-i 8`
+for all four pairs, `SuperCollider:in_1` to `in_8`).
 
 ## Measurements (48 kHz, governor `performance`)
 

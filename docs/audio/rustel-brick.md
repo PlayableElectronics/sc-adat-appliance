@@ -30,7 +30,9 @@ export RUSTEL_JACK_CONNECT=system:playback_1,system:playback_2
 ```
 
 `samples("local:")` in the score uses the Dirt-Samples on the card. This route
-bypasses BrickCollider's limiter and LEVEL.
+bypasses BrickCollider's limiter and LEVEL. To go through them, use
+`SuperCollider:in_1,SuperCollider:in_2` and a synth that passes the inputs on, as
+picoterm does (needs a BrickCollider that starts scsynth with `-i 2`).
 
 ## Measurements (48 kHz, governor `performance`)
 

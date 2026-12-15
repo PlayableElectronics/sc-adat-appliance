@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Cross-build Rustel for the TrimUI Brick (aarch64, glibc <= 2.33).
+# RUSTEL_SOURCE_DIR must be a v0.1.12 checkout with patches/rustel/ applied.
+set -euo pipefail
+
+repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+source_dir=${RUSTEL_SOURCE_DIR:-"$HOME/src/rustel-recon"}
+cargo_home=${RUSTEL_BRICK_CARGO_HOME:-"$HOME/src/rustel-brick-build/cargo-home"}
+
+docker build -t rustel-brick-build "$repo_dir/containers/rustel-brick"
+mkdir -p "$cargo_home"
+docker run --rm -u "$(id -u):$(id -g)" \
+  -v "$source_dir:/src" -v "$cargo_home:/cargo-home" \
+  -e CARGO_HOME=/cargo-home -e CARGO_TARGET_DIR=/src/target-brick -w /src rustel-brick-build \
+  cargo build --release --locked -p rustel --target aarch64-unknown-linux-gnu \
+  --no-default-features --features device-audio,jack-backend,midi,light-reverb
+echo "$source_dir/target-brick/aarch64-unknown-linux-gnu/release/rustel"

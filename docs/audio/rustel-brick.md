@@ -1,7 +1,8 @@
 # Rustel on the TrimUI Brick
 
 Status: experiment, 2026-12-15. Rustel 0.1.12 runs on the Brick as a JACK
-client next to BrickCollider. The PicoCalc UI for it is not built yet.
+client next to BrickCollider. The PicoCalc UI for it is in
+[picocalc-sclang-terminal](https://github.com/reverbrick/picocalc-sclang-terminal).
 
 ## Build and install
 

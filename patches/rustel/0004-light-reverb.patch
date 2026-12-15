@@ -1,0 +1,615 @@
+diff --git a/crates/audio/Cargo.toml b/crates/audio/Cargo.toml
+index a7cdc75..92573bc 100644
+--- a/crates/audio/Cargo.toml
++++ b/crates/audio/Cargo.toml
+@@ -16,6 +16,9 @@ device-audio = ["dep:cpal", "cpal/pulseaudio", "dep:audio_thread_priority", "dep
+ # Native JACK client support. JACK is deliberately separate from CPAL: the
+ # server owns the hardware and Rustel joins it as a client.
+ jack-backend = ["dep:jack"]
++# A light algorithmic `room` reverb instead of the convolution, for CPUs
++# that cannot afford its tail hops at small buffers. Scores are unchanged.
++light-reverb = []
+ # Deterministic device failures for dependent crates' integration tests.
+ test-support = []
+ 
+diff --git a/crates/audio/src/lib.rs b/crates/audio/src/lib.rs
+index 771868d..8895ed7 100644
+--- a/crates/audio/src/lib.rs
++++ b/crates/audio/src/lib.rs
+@@ -26,6 +26,7 @@ mod dispatch;
+ pub mod distortion;
+ pub mod input;
+ pub mod insert;
++mod light_reverb;
+ pub mod limiter;
+ pub mod live;
+ pub mod live_control;
+diff --git a/crates/audio/src/light_reverb.rs b/crates/audio/src/light_reverb.rs
+new file mode 100644
+index 0000000..6a0aa57
+--- /dev/null
++++ b/crates/audio/src/light_reverb.rs
+@@ -0,0 +1,414 @@
++//! A light algorithmic `room` reverb for small CPUs.
++//!
++//! The default `room` reverb convolves with a generated impulse response.
++//! Its tail stages transform a 2048- or 8192-frame block in one callback,
++//! which on a Cortex-A53 takes about 11 ms: longer than a 128-frame period.
++//! This reverb has a fixed, small cost per sample instead. It is selected by
++//! the `light-reverb` feature (see [`crate::reverb::OrbitReverb`]); scores do
++//! not change, so a score written on a small device plays with the full
++//! convolution elsewhere.
++//!
++//! Shape: two allpass diffusers per channel, a pre-delay from `roomfade`,
++//! then an 8-line feedback delay network with a Householder mix. Each line
++//! decays to -60 dB in `roomsize` seconds, and a one-pole lowpass in the loop
++//! darkens the tail towards `roomdim`. Input is lowpassed at `roomlp`.
++//!
++//! Level: when it is built, the reverb renders its own impulse response and
++//! scales its output to the energy of the generated convolution IR for the
++//! same parameters, so the wet level matches the convolution's.
++//!
++//! Real-time shape: construction allocates and renders (producer thread or
++//! offline); [`LightReverb::process`] neither allocates nor blocks.
++
++use crate::reverb::{MAX_REVERB_SECONDS, ReverbParams};
++
++const LINES: usize = 8;
++/// Delay line lengths at 48 kHz, in frames: mutually prime, 31-71 ms.
++const LINE_FRAMES_48K: [usize; LINES] = [1499, 1801, 2053, 2399, 2647, 2903, 3209, 3407];
++/// Input diffusers per channel, in frames at 48 kHz.
++const DIFFUSER_FRAMES_48K: [[usize; 2]; 2] = [[227, 557], [263, 607]];
++const DIFFUSER_GAIN: f32 = 0.6;
++/// Longest pre-delay, in seconds.
++const MAX_PREDELAY_SECS: f32 = 0.25;
++/// The convolution IR's RMS calibration, see `reverb::normalization_scale`.
++const CONVOLUTION_RMS_DB: f64 = -58.0;
++
++struct Delay {
++    buffer: Box<[f32]>,
++    head: usize,
++}
++
++impl Delay {
++    fn new(frames: usize) -> Self {
++        Self {
++            buffer: vec![0.0; frames.max(1)].into_boxed_slice(),
++            head: 0,
++        }
++    }
++
++    /// The sample written `len` frames ago.
++    #[inline]
++    fn read(&self) -> f32 {
++        self.buffer[self.head]
++    }
++
++    #[inline]
++    fn write_advance(&mut self, value: f32) {
++        self.buffer[self.head] = value;
++        self.head += 1;
++        if self.head == self.buffer.len() {
++            self.head = 0;
++        }
++    }
++
++    fn clear(&mut self) {
++        self.buffer.fill(0.0);
++        self.head = 0;
++    }
++
++    fn bytes(&self) -> usize {
++        self.buffer.len() * std::mem::size_of::<f32>()
++    }
++}
++
++struct Allpass(Delay);
++
++impl Allpass {
++    #[inline]
++    fn process(&mut self, x: f32) -> f32 {
++        let delayed = self.0.read();
++        let v = x + DIFFUSER_GAIN * delayed;
++        self.0.write_advance(v);
++        delayed - DIFFUSER_GAIN * v
++    }
++}
++
++/// One-pole lowpass `y += (1 - a) * (x - y)`; `a = 0` passes through.
++#[derive(Clone, Copy, Default)]
++struct OnePole {
++    a: f32,
++    y: f32,
++}
++
++impl OnePole {
++    #[inline]
++    fn process(&mut self, x: f32) -> f32 {
++        self.y = x + self.a * (self.y - x);
++        self.y
++    }
++}
++
++/// The pole `a` of a one-pole lowpass whose power gain at `frequency` is
++/// `target` (0 < target < 1).
++fn one_pole_for_gain(frequency: f64, sample_rate: f64, target: f64) -> f32 {
++    let w = 2.0 * std::f64::consts::PI * (frequency / sample_rate).min(0.5);
++    let c = w.cos();
++    let t = target.clamp(1e-6, 1.0 - 1e-9);
++    // (1-a)^2 = t (1 - 2a cos w + a^2), solved for the root in [0, 1).
++    let p = 1.0 - t * c;
++    let q = 1.0 - t;
++    let disc = (p * p - q * q).max(0.0);
++    (((p - disc.sqrt()) / q).clamp(0.0, 0.9999)) as f32
++}
++
++pub(crate) struct LightReverb {
++    sample_rate: u32,
++    params: ReverbParams,
++    diffusers: [[Allpass; 2]; 2],
++    predelay: [Delay; 2],
++    input_lp: [OnePole; 2],
++    lines: [Delay; LINES],
++    damping: [OnePole; LINES],
++    feedback: [f32; LINES],
++    output_gain: f32,
++    /// Frames the tail lasts after the last non-silent input.
++    tail_frames: usize,
++    frames_since_input: usize,
++}
++
++impl LightReverb {
++    /// Build and calibrate. Allocates and renders up to 15 s of impulse
++    /// response: not real-time safe.
++    pub(crate) fn new(sample_rate: u32, params: ReverbParams) -> Self {
++        let mut reverb = Self::uncalibrated(sample_rate, params);
++        reverb.calibrate();
++        reverb
++    }
++
++    fn uncalibrated(sample_rate: u32, params: ReverbParams) -> Self {
++        let sr = f64::from(sample_rate.max(1));
++        let scale = |frames: usize| ((frames as f64) * sr / 48_000.0).round().max(1.0) as usize;
++        let decay_secs = f64::from(params.size_secs.clamp(0.001, MAX_REVERB_SECONDS));
++        let predelay_secs = (params.fade_secs.max(0.0) * 0.5).min(MAX_PREDELAY_SECS);
++        let predelay_frames = (f64::from(predelay_secs) * sr).round() as usize;
++
++        let line_frames = LINE_FRAMES_48K.map(scale);
++        let feedback = line_frames.map(|frames| {
++            // -60 dB after `decay_secs`: 10^(-3 * frames / (decay * sr)).
++            10f64.powf(-3.0 * frames as f64 / (decay_secs * sr)) as f32
++        });
++
++        // Loop damping: the lowpass is crossed once per pass. Choose it so
++        // that by the end of the decay, `roomdim` has lost about 3 dB more
++        // than the low frequencies, roughly the convolution's darkening.
++        let mean_line = line_frames.iter().sum::<usize>() as f64 / LINES as f64;
++        let passes = (decay_secs * sr / mean_line).max(1.0);
++        let filtering = params.lp_start_hz != 0.0;
++        let damping_a = if filtering {
++            let dim = f64::from(params.lp_end_hz.max(20.0));
++            one_pole_for_gain(dim, sr, 0.5f64.powf(1.0 / passes))
++        } else {
++            0.0
++        };
++        let input_a = if filtering {
++            let lp = f64::from(params.lp_start_hz.max(20.0));
++            one_pole_for_gain(lp, sr, 0.5)
++        } else {
++            0.0
++        };
++
++        Self {
++            sample_rate,
++            params,
++            diffusers: DIFFUSER_FRAMES_48K.map(|pair| pair.map(|frames| Allpass(Delay::new(scale(frames))))),
++            predelay: [Delay::new(predelay_frames), Delay::new(predelay_frames)],
++            input_lp: [OnePole { a: input_a, y: 0.0 }; 2],
++            lines: line_frames.map(Delay::new),
++            damping: [OnePole { a: damping_a, y: 0.0 }; LINES],
++            feedback,
++            output_gain: 1.0,
++            tail_frames: (decay_secs * 1.5 * sr) as usize + predelay_frames + scale(4_096),
++            frames_since_input: usize::MAX,
++        }
++    }
++
++    /// Match the convolution's wet energy for a centred (equal L/R) input:
++    /// the generated IR is normalised to a fixed RMS over `1.5 * roomsize`.
++    fn calibrate(&mut self) {
++        let sr = f64::from(self.sample_rate.max(1));
++        let decay_secs = f64::from(self.params.size_secs.clamp(0.001, MAX_REVERB_SECONDS));
++        let ir_frames = (decay_secs * 1.5 * sr).round().max(1.0);
++        let rms = 10f64.powf(CONVOLUTION_RMS_DB / 20.0) * (44_100.0 / sr);
++        let target = rms * rms * ir_frames;
++
++        let mut energy = 0.0f64;
++        let frames = self.tail_frames;
++        let mut left = [0.0f32; 128];
++        let mut right = [0.0f32; 128];
++        let mut done = 0;
++        let mut first = true;
++        while done < frames {
++            let n = (frames - done).min(128);
++            let mut input = [0.0f32; 128];
++            if first {
++                input[0] = 1.0;
++                first = false;
++            }
++            left[..n].fill(0.0);
++            right[..n].fill(0.0);
++            self.process(&input[..n], &input[..n], &mut left[..n], &mut right[..n]);
++            energy += left[..n].iter().map(|&s| f64::from(s) * f64::from(s)).sum::<f64>();
++            done += n;
++        }
++        self.output_gain = if energy > 0.0 {
++            (target / energy).sqrt() as f32
++        } else {
++            1.0
++        };
++        self.reset();
++    }
++
++    /// A reverb with the same sound and no tail. Allocates.
++    pub(crate) fn fresh(&self) -> Self {
++        let mut reverb = Self::uncalibrated(self.sample_rate, self.params);
++        reverb.output_gain = self.output_gain;
++        reverb
++    }
++
++    pub(crate) fn reset(&mut self) {
++        for pair in &mut self.diffusers {
++            for allpass in pair {
++                allpass.0.clear();
++            }
++        }
++        for delay in self.predelay.iter_mut().chain(self.lines.iter_mut()) {
++            delay.clear();
++        }
++        for filter in self.input_lp.iter_mut().chain(self.damping.iter_mut()) {
++            filter.y = 0.0;
++        }
++        self.frames_since_input = usize::MAX;
++    }
++
++    pub(crate) fn rings(&self) -> bool {
++        self.frames_since_input < self.tail_frames
++    }
++
++    pub(crate) fn approx_bytes(&self) -> usize {
++        let delays: usize = self
++            .lines
++            .iter()
++            .chain(self.predelay.iter())
++            .map(Delay::bytes)
++            .sum();
++        let diffusers: usize = self.diffusers.iter().flatten().map(|a| a.0.bytes()).sum();
++        std::mem::size_of::<Self>() + delays + diffusers
++    }
++
++    /// Reverberate one block of the stereo send and ADD the wet signal into
++    /// the outputs. Allocation-free.
++    pub(crate) fn process(
++        &mut self,
++        input_left: &[f32],
++        input_right: &[f32],
++        out_left: &mut [f32],
++        out_right: &mut [f32],
++    ) {
++        let len = input_left
++            .len()
++            .min(input_right.len())
++            .min(out_left.len())
++            .min(out_right.len());
++        let silent = input_left[..len]
++            .iter()
++            .chain(&input_right[..len])
++            .all(|s| s.abs() <= 1e-7);
++        if silent {
++            if !self.rings() {
++                return;
++            }
++            self.frames_since_input = self.frames_since_input.saturating_add(len);
++            if !self.rings() {
++                // The tail has died: clear denormal residue, skip from now on.
++                self.reset();
++                return;
++            }
++        } else {
++            self.frames_since_input = 0;
++        }
++
++        let gain = self.output_gain;
++        for k in 0..len {
++            let mut x = [input_left[k], input_right[k]];
++            for channel in 0..2 {
++                let mut v = self.input_lp[channel].process(x[channel]);
++                v = self.diffusers[channel][0].process(v);
++                v = self.diffusers[channel][1].process(v);
++                let delayed = self.predelay[channel].read();
++                self.predelay[channel].write_advance(v);
++                x[channel] = delayed;
++            }
++
++            let mut d = [0.0f32; LINES];
++            let mut sum = 0.0f32;
++            for i in 0..LINES {
++                d[i] = self.damping[i].process(self.lines[i].read()) * self.feedback[i];
++                sum += d[i];
++            }
++            // Householder reflection: lossless, every line feeds every line.
++            let reflect = sum * (2.0 / LINES as f32);
++
++            // Outputs: two decorrelated sign patterns over the lines.
++            let wet_left = d[0] - d[1] + d[2] - d[3] + d[4] - d[5] + d[6] - d[7];
++            let wet_right = d[0] + d[1] - d[2] - d[3] + d[4] + d[5] - d[6] - d[7];
++
++            for i in 0..LINES {
++                let input = x[i & 1];
++                self.lines[i].write_advance(d[i] - reflect + input);
++            }
++            out_left[k] += wet_left * gain;
++            out_right[k] += wet_right * gain;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn params(size: f32) -> ReverbParams {
++        ReverbParams {
++            size_secs: size,
++            fade_secs: 0.1,
++            lp_start_hz: 15_000.0,
++            lp_end_hz: 1_000.0,
++            ir: None,
++        }
++    }
++
++    fn energy_of(reverb: &mut dyn FnMut(&[f32], &[f32], &mut [f32], &mut [f32]), frames: usize) -> f64 {
++        let mut energy = 0.0;
++        let mut done = 0;
++        let mut state = 0x1234_5678_u32;
++        while done < frames {
++            let mut input = [0.0f32; 128];
++            for s in &mut input {
++                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++                *s = (state >> 8) as f32 / (1u32 << 24) as f32 - 0.5;
++            }
++            let mut left = [0.0f32; 128];
++            let mut right = [0.0f32; 128];
++            reverb(&input, &input, &mut left, &mut right);
++            energy += left.iter().map(|&s| f64::from(s) * f64::from(s)).sum::<f64>();
++            done += 128;
++        }
++        energy
++    }
++
++    #[test]
++    fn wet_level_matches_the_convolution_within_3_db() {
++        for size in [0.5f32, 2.0, 4.0] {
++            let p = params(size);
++            let mut light = LightReverb::new(48_000, p);
++            let mut conv = crate::reverb::OrbitReverb::generate_convolution(48_000, p);
++            let frames = 48_000 * 6;
++            let light_e = energy_of(&mut |a, b, c, d| light.process(a, b, c, d), frames);
++            let conv_e = energy_of(&mut |a, b, c, d| conv.process_block(a, b, c, d), frames);
++            let db = 10.0 * (light_e / conv_e).log10();
++            assert!(db.abs() < 3.0, "size {size}: light is {db:.2} dB from the convolution");
++        }
++    }
++
++    #[test]
++    fn tail_decays_and_stops() {
++        let mut reverb = LightReverb::new(48_000, params(1.0));
++        let mut input = [0.0f32; 128];
++        input[0] = 1.0;
++        let mut left = [0.0f32; 128];
++        let mut right = [0.0f32; 128];
++        reverb.process(&input, &input, &mut left, &mut right);
++        assert!(reverb.rings());
++        let zero = [0.0f32; 128];
++        let mut peak_late = 0.0f32;
++        for block in 0..(48_000 * 3 / 128) {
++            left.fill(0.0);
++            right.fill(0.0);
++            reverb.process(&zero, &zero, &mut left, &mut right);
++            if block * 128 > 48_000 * 2 {
++                peak_late = left.iter().chain(&right).fold(peak_late, |m, s| m.max(s.abs()));
++            }
++        }
++        assert!(peak_late < 1e-3, "tail still at {peak_late} after 2 s");
++        assert!(!reverb.rings());
++    }
++
++    #[test]
++    fn stereo_input_gives_stereo_output() {
++        let mut reverb = LightReverb::new(48_000, params(2.0));
++        let mut input = [0.0f32; 128];
++        input[0] = 1.0;
++        let zero = [0.0f32; 128];
++        let mut left = vec![0.0f32; 128];
++        let mut right = vec![0.0f32; 128];
++        let (mut el, mut er) = (0.0f64, 0.0f64);
++        reverb.process(&input, &zero, &mut left, &mut right);
++        for _ in 0..200 {
++            el += left.iter().map(|&s| f64::from(s * s)).sum::<f64>();
++            er += right.iter().map(|&s| f64::from(s * s)).sum::<f64>();
++            left.fill(0.0);
++            right.fill(0.0);
++            reverb.process(&zero, &zero, &mut left, &mut right);
++        }
++        assert!(el > 0.0 && er > 0.0);
++    }
++}
+diff --git a/crates/audio/src/reverb.rs b/crates/audio/src/reverb.rs
+index 20cb373..c70d9c4 100644
+--- a/crates/audio/src/reverb.rs
++++ b/crates/audio/src/reverb.rs
+@@ -1617,6 +1617,7 @@ impl ReverbResponse {
+             dispatch: self.0.dispatch,
+             left: self.0.left.share(true),
+             right: self.0.right.share(true),
++            light: self.0.light.as_ref().map(|light| Box::new(light.fresh())),
+         }
+     }
+ 
+@@ -1627,7 +1628,9 @@ impl ReverbResponse {
+ 
+     /// Bytes of the spectra: what this response keeps alone.
+     pub fn approx_bytes(&self) -> usize {
+-        self.0.left.response_bytes() + self.0.right.response_bytes()
++        self.0.left.response_bytes()
++            + self.0.right.response_bytes()
++            + self.0.light.as_ref().map_or(0, |light| light.approx_bytes())
+     }
+ }
+ 
+@@ -1646,6 +1649,9 @@ pub struct OrbitReverb {
+     dispatch: DspDispatch,
+     left: MonoConvolver,
+     right: MonoConvolver,
++    /// The `light-reverb` algorithm, which replaces the convolution of a
++    /// generated IR when set. The convolvers then hold a silent one-block IR.
++    light: Option<Box<crate::light_reverb::LightReverb>>,
+ }
+ 
+ impl OrbitReverb {
+@@ -1727,9 +1733,42 @@ impl OrbitReverb {
+             dispatch,
+             left,
+             right,
++            light: None,
+         }
+     }
+ 
++    /// The light algorithmic reverb for these parameters (see
++    /// [`crate::light_reverb`]). Allocates and renders: not real-time safe.
++    pub fn generate_light(sample_rate: u32, params: ReverbParams, dispatch: DspDispatch) -> Self {
++        let mut left_ir = [0.0f32; REVERB_BLOCK];
++        let mut right_ir = [0.0f32; REVERB_BLOCK];
++        let mut reverb = Self::normalize_and_plan_mode(
++            sample_rate,
++            params,
++            &mut left_ir,
++            &mut right_ir,
++            2 * REVERB_BLOCK,
++            false,
++            dispatch,
++        );
++        reverb.light = Some(Box::new(crate::light_reverb::LightReverb::new(sample_rate, params)));
++        reverb
++    }
++
++    /// The convolution of the generated IR, whatever the `light-reverb`
++    /// feature selects. Not real-time safe.
++    pub fn generate_convolution(sample_rate: u32, params: ReverbParams) -> Self {
++        let mut noise = 0x5EEDC0DE_u64;
++        let (mut left_ir, mut right_ir) = generate_stereo_channels(sample_rate, params, &mut noise);
++        Self::normalize_and_plan(
++            sample_rate,
++            params,
++            &mut left_ir,
++            &mut right_ir,
++            DspDispatch::automatic(),
++        )
++    }
++
+     /// Generate the IR and preplan the convolution for a caller that feeds
+     /// one sample at a time instead of aligned 128-frame blocks: an `.FX()`
+     /// stage, which runs inside the per-sample voice chain. The head is
+@@ -1747,6 +1786,9 @@ impl OrbitReverb {
+         params: ReverbParams,
+         dispatch: DspDispatch,
+     ) -> Self {
++        if cfg!(feature = "light-reverb") {
++            return Self::generate_light(sample_rate, params, dispatch);
++        }
+         let mut noise = 0x5EEDC0DE_u64;
+         let (mut left_ir, mut right_ir) = generate_stereo_channels(sample_rate, params, &mut noise);
+         let power_frames = left_ir.len() + right_ir.len();
+@@ -1772,6 +1814,9 @@ impl OrbitReverb {
+         params: ReverbParams,
+         dispatch: DspDispatch,
+     ) -> Self {
++        if cfg!(feature = "light-reverb") {
++            return Self::generate_light(sample_rate, params, dispatch);
++        }
+         // Fixed stream; both channels draw from it in order, mirroring the
+         // two-channel loop in generateReverb.
+         let mut noise = 0x5EEDC0DE_u64;
+@@ -1807,7 +1852,9 @@ impl OrbitReverb {
+     /// both grow with `roomsize`. A pool bounded by instance count therefore
+     /// does not bound memory.
+     pub fn approx_bytes(&self) -> usize {
+-        self.left.approx_bytes() + self.right.approx_bytes()
++        self.left.approx_bytes()
++            + self.right.approx_bytes()
++            + self.light.as_ref().map_or(0, |light| light.approx_bytes())
+     }
+ 
+     /// The bytes of this reverb that it does not share with the other
+@@ -1822,6 +1869,9 @@ impl OrbitReverb {
+     pub fn reset(&mut self) {
+         self.left.reset();
+         self.right.reset();
++        if let Some(light) = self.light.as_mut() {
++            light.reset();
++        }
+     }
+ 
+     /// Gives each channel of `slot` its own block of the tail-hop grid, for
+@@ -1844,12 +1894,16 @@ impl OrbitReverb {
+             dispatch: self.dispatch,
+             left: self.left.share(false),
+             right: self.right.share(false),
++            light: self.light.as_ref().map(|light| Box::new(light.fresh())),
+         })
+     }
+ 
+     /// Whether the reverb can still give a sample other than zero while its
+     /// input is zero from now on: its tail still sounds.
+     pub(crate) fn rings(&self) -> bool {
++        if let Some(light) = self.light.as_ref() {
++            return light.rings();
++        }
+         self.left.rings() || self.right.rings()
+     }
+ 
+@@ -1865,6 +1919,10 @@ impl OrbitReverb {
+         if input_left.is_empty() && input_right.is_empty() {
+             return;
+         }
++        if let Some(light) = self.light.as_mut() {
++            light.process(input_left, input_right, out_left, out_right);
++            return;
++        }
+         let len = input_left.len();
+         // Aligned 128-frame fast path: stereo-packed FFT + direct wet addition
+         // with no intermediate wet FIFO staging.
+diff --git a/crates/cli/Cargo.toml b/crates/cli/Cargo.toml
+index 0c406ef..55dbe22 100644
+--- a/crates/cli/Cargo.toml
++++ b/crates/cli/Cargo.toml
+@@ -18,6 +18,7 @@ mp3-export = ["rustel-runtime/mp3-export"]
+ extensions = ["rustel-runtime/extensions", "rustel-studio?/extensions"]
+ opus = ["rustel-runtime/opus"]
+ device-audio = ["rustel-runtime/device-audio"]
++light-reverb = ["rustel-runtime/light-reverb"]
+ jack-backend = ["rustel-runtime/device-audio", "rustel-runtime/jack-backend", "rustel-studio?/jack-backend"]
+ serial = ["dep:rustel-serial", "rustel-runtime/serial", "rustel-studio?/serial"]
+ midi = ["dep:rustel-midi", "rustel-runtime/midi"]
+diff --git a/crates/runtime/Cargo.toml b/crates/runtime/Cargo.toml
+index f67cef1..a622cd3 100644
+--- a/crates/runtime/Cargo.toml
++++ b/crates/runtime/Cargo.toml
+@@ -26,6 +26,7 @@ extensions = ["dep:rustel-ext", "rustel-jsruntime/extensions"]
+ opus = ["dep:opuscule"]
+ device-audio = ["rustel-audio/device-audio"]
+ jack-backend = ["rustel-audio/jack-backend"]
++light-reverb = ["rustel-audio/light-reverb"]
+ # Producer-side benchmark instrumentation. This never runs in the callback
+ # and is deliberately absent from ordinary release builds.
+ callback-census = ["rustel-core/callback-census", "rustel-scheduler/callback-census"]

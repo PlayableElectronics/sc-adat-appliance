@@ -1,0 +1,46 @@
+diff --git a/crates/audio/src/device/jack.rs b/crates/audio/src/device/jack.rs
+index eae6f21..5f37a7f 100644
+--- a/crates/audio/src/device/jack.rs
++++ b/crates/audio/src/device/jack.rs
+@@ -163,6 +163,7 @@ pub(super) fn open(
+     let client = client
+         .activate_async(notifications, process)
+         .map_err(|error| DevicePlaybackError::Unavailable(format!("cannot activate JACK client: {error}")))?;
++    connect_from_env(client.as_client());
+ 
+     Ok((
+         JackHandle {
+@@ -177,6 +178,28 @@ pub(super) fn open(
+     ))
+ }
+ 
++/// Opt-in autoconnect for hosts without `jack_connect` (such as handhelds):
++/// `RUSTEL_JACK_CONNECT=system:playback_1,system:playback_2` connects
++/// `out_l`, `out_r`, `out_3`, ... to the listed ports in order. An empty
++/// entry skips that output. Failures are reported and otherwise ignored.
++fn connect_from_env(client: &jack_api::Client) {
++    let Ok(spec) = std::env::var("RUSTEL_JACK_CONNECT") else {
++        return;
++    };
++    let own = client.name().to_owned();
++    let sources = [OUTPUT_LEFT, OUTPUT_RIGHT, "out_3", "out_4", "out_5", "out_6", "out_7", "out_8"];
++    for (source, destination) in sources.iter().zip(spec.split(',')) {
++        let destination = destination.trim();
++        if destination.is_empty() {
++            continue;
++        }
++        let source = format!("{own}:{source}");
++        if let Err(error) = client.connect_ports_by_name(&source, destination) {
++            eprintln!("rustel: cannot connect {source} to {destination}: {error}");
++        }
++    }
++}
++
+ impl JackHandle {
+     pub(super) fn enable_input(&self) {
+         self.input_ring.set_channels(self.input_channels);
+@@ -195,3 +218,4 @@ impl JackHandle {
+         }
+     }
+ }
++

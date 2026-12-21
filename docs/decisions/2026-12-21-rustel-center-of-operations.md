@@ -41,7 +41,8 @@ This supersedes the 2026-09-16 control decision and the 2026-09-26 runtime bound
   the live path; nothing is removed.
 - What the SC mixer was to add moves to Rustel + AW:
   - Group bus processing: each orbit reaches its own AW input strip over ADAT, with the AW's dynamics, EQ, delay
-    and effects; Rustel adds per-orbit ducking, fader and DJ filter. Scores already set this through `awSetup`.
+    and effects; Rustel adds per-orbit ducking, fader and DJ filter. Scores set the strips' EQ and dynamics through
+    `awSetup` (built 2026-12-21, aw2816/README.md "Group bus processing").
     Rustel's VST3 bus plugins would need the `vst` build feature and installed plugins (neither is there now).
   - Quad output: the AW's buses 1-4 on OMNI OUT 1-4, positions set from the score (a prelude helper with the
     equal-power law of the SC quad mixer, an `awSetup` option for the routing). Needs speakers on OMNI 1-4.

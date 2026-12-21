@@ -71,6 +71,10 @@ through the webcam.
   nothing triggers.
 - Recalling a program keeps the channel's key-in. Unlinking a stereo pair resets the even channel to the
   program's values, so unlink first and then set the values.
+- A recall on one input of a stereo pair loads the program into both inputs, so a pair always shares one
+  dynamics type. Setting the dynamics link to OFF does not change this (checked 2026-12-21 on inputs 1-2 of the
+  test song). Parameter writes stay per input. `Mixer.dyn_type(ch, 'GATE')` recalls the factory program of that
+  type, and does nothing when the type is already set.
 - The AUX send "POST" byte is really a PRE bit: when it's set, the send is pre-fader (measured). `send(post=...)`
   handles this for you.
 - The AW's ducking can't be used for tempo-tight pumping: its release can't be timed to the beat, and it sounded
@@ -87,6 +91,8 @@ back as `/aw/error path message`.
 /aw/on s:ch [i]   /aw/pan s:ch [i]   /aw/route s:ch s:dest [i]   /aw/fade s:ch [f]
 /aw/send s:ch i:aux [f:dB]   /aw/send/on ...   /aw/send/post ...
 /aw/phase /aw/eq/on /aw/dyn/on /aw/delay/on  s:ch [i]
+/aw/eq s:ch s:band s:key [v]              band low lmid hmid high; key type f q gain_db filt (Mixer.eq)
+/aw/dyn s:ch s:key [v]   /aw/dyn/type s:ch [s]    key threshold ratio attack release knee gain key link range hold decay width
 /aw/insrc i:n [s]   /aw/slot i:n [s]   /aw/omni i:n [s]
 /aw/fx i:fx (-> JSON)   /aw/fx/load i:fx s|i:program   /aw/fx/param i:fx s:name [f|s]
 /aw/scene/recall i:n   /aw/key s:KEY ...
@@ -112,6 +118,29 @@ applied is skipped. The runner therefore plays the score twice: once for the set
 The Rustel build needs the `osc` feature for the setup message (`--features device-audio,jack-backend,midi,studio,osc`).
 The score helpers (`awSetup`, `fader`, `throws`, `feedback`, `pan`) live with the music, in the prelude of the scores that
 use them.
+
+### Group bus processing
+
+Each part of a score reaches its own AW input strip, so that strip's EQ and dynamics process the whole group. A
+setup can give an input `eq` and `dyn`:
+
+```json
+"inputs": {"2": {"eq": {"low": {"type": "HPF", "f": 40, "filt": true}, "lmid": {"f": 250, "gain_db": -3, "q": 1.4}},
+                 "dyn": {"type": "COMP", "threshold": -16, "ratio": 1.5, "attack": 30, "release": 300, "knee": 5, "gain": 1}}}
+```
+
+- An input with no `eq` or `dyn` has them switched off, as before.
+- EQ bands the setup doesn't name are set flat, because a song can hold anything in them.
+- The dynamics key-in is the strip's own signal (`SELF POST`) unless the setup names another; the test song keys
+  inputs 1-2 from AUX2.
+- All dynamics types are set first, before any parameter, because a recall on one input of a stereo pair loads both
+  (see Dynamics). After the setup, the bridge checks every type and refuses a setup that gives the two inputs of a
+  pair different types.
+- In the prelude, `awSetup({ eq: { bass: awEq({ hpf: 40, lmid: [250, -3] }) }, dyn: { bass: awDyn.glue } })`. The
+  `awDyn` presets (`glue`, `peaks`, `gate`) are slow and soft so nothing pumps.
+
+Checked 2026-12-21 at the desk with the `aw-bus` score (kick on input 1, bass on input 2, a pair in the test song):
+every value read back as set, and the mixed-type pair was refused with the error above.
 
 ## Safety
 

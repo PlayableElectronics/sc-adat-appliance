@@ -637,6 +637,17 @@ class Mixer:
         self.aw.function(0x02, int(preset) - 1, k - 1)
         return self.dyn(name)
 
+    def dyn_type(self, name, kind):
+        """Set the dynamics type (COMP, GATE, DUCKING, EXPAND, COMPANDER H, COMPANDER S) by recalling its factory
+        program; does nothing when the type is already set, so the parameters stay. Returns the type."""
+        codes = {v: c for c, v in DYN_TYPES.items()}
+        want = str(kind).upper()
+        if want not in codes: raise AWError('dynamics type: %s' % ', '.join(codes))
+        if self.dyn(name)['type'] != want: self.dyn_lib(name, DYN_TYPE_PRESET[codes[want]])
+        got = self.dyn(name)['type']
+        if got != want: raise AWError('dynamics type is %s after the recall, not %s' % (got, want))
+        return got
+
     def dyn(self, name, key=None, link=None, threshold=None, attack=None, gain=None, range=None,
             release=None, hold=None, decay=None, ratio=None, knee=None, width=None):
         """Dynamics of in1-8 in real units. COMP/EXPAND: threshold, attack, gain (out gain dB, 0.5 steps),

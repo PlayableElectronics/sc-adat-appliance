@@ -13,6 +13,7 @@ the resulting value, on the same path, to the sender. Errors come back as /aw/er
   /aw/insrc   i:n [s:AD1-8|SLOT1-8]          /aw/slot i:n [s:src]   /aw/omni i:n [s:src]
   /aw/fx      i:fx                           -> /aw/fx i:fx s:json
   /aw/fx/load i:fx s|i:program               /aw/fx/param i:fx s:name [f|s:value]
+  /aw/fx/bypass i:fx [i:0/1]
   /aw/scene/recall i:n                       /aw/key s:KEY ...
   /aw/subscribe [i:port]                     panel changes -> /aw/changed i:addr i:value
                                              (fader changes also -> /aw/fader s:ch f:dB)
@@ -96,6 +97,7 @@ HANDLERS = {
     '/aw/omni': (1, lambda m, k, v: [str(m.omni_out(int(k[0]), v))]),
     '/aw/fx': (1, lambda m, k, v: [json.dumps(m.fx_info(int(k[0])))]),
     '/aw/fx/load': (1, lambda m, k, v: [m.fx_load(int(k[0]), v)['type_name']]),
+    '/aw/fx/bypass': (1, lambda m, k, v: [int(m.fx_bypass(int(k[0]), None if v is None else bool(v)))]),
     '/aw/fx/param': (2, lambda m, k, v: [_osc_val(m.fx_param(int(k[0]), k[1], v))]),
 }
 FADER_ADDRS = {}

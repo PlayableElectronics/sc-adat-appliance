@@ -256,6 +256,8 @@ class Osc(unittest.TestCase):
         self.assertEqual(self.call('/aw/on', 'in1', 0), ('/aw/on', ['in1', 0]))
         self.assertEqual(self.call('/aw/fx/load', 1, 'Symphonic'), ('/aw/fx/load', [1, 'Symphonic']))
         self.assertEqual(self.call('/aw/fx/param', 1, 'EQ F', 280.0), ('/aw/fx/param', [1, 'EQ F', 280.0]))
+        self.assertEqual(self.call('/aw/fx/bypass', 1, 0), ('/aw/fx/bypass', [1, 0]))
+        self.assertEqual(self.call('/aw/fx/bypass', 2, 1), ('/aw/fx/bypass', [2, 1]))
         self.assertEqual(self.call('/aw/slot', 2, 'DIR3'), ('/aw/slot', [2, 'DIR3']))
         path, args = self.call('/aw/fader', 'in9', 0.0)
         self.assertEqual((path, args[0]), ('/aw/error', '/aw/fader'))
@@ -339,6 +341,48 @@ class Eq(unittest.TestCase):
         with self.assertRaises(AWError): m.eq('in3', 'lmid', gain_db=18.5)
         with self.assertRaises(AWError): m.eq('in3', 'lmid', type='HPF')
 
+
+class BridgeTests(unittest.TestCase):
+    SPEC = {'bars': 4, 'inputs': {'1': {'src': 'SLOT1', 'pan': -5, 'sends': {'5': {'post': True}}}},
+            'masters': {'aux5': 0}, 'fx': {'1': {'load': 'Stereo Delay', 'params': {'delay l': 391.3}, 'mix': 100}},
+            'returns': {'rtn1': 6}, 'slots': {'1': 'ST L'}}
+
+    def test_setup_applies_and_checks(self):
+        import awbridge
+        fake, m = mixer()
+        fake.mem[1182] = 1
+        n = awbridge.apply_setup(m, self.SPEC)
+        self.assertGreater(n, 30)
+        self.assertEqual(m.input_source(1), 'SLOT1')
+        self.assertEqual(m.pan('in1'), -5)
+        self.assertEqual(fake.mem[33], 0)                         # fader down
+        self.assertTrue(m.send('in1', 5)['on']); self.assertFalse(m.send('in1', 6)['on'])
+        self.assertEqual(m.fx_info(1)['type_name'], 'Stereo Delay')
+        self.assertFalse(m.fx_bypass(1))
+        with self.assertRaises(AWError): awbridge.apply_setup(m, {'inputs': {'9': {}}})
+        with self.assertRaises(AWError): awbridge.setup_commands({'cmds': [['/aw/nope']]})
+
+    def test_moves_dropped_on_new_setup_then_forwarded(self):
+        import awbridge, json
+        fake, m = mixer()
+        b = awbridge.Bridge(m.aw, verbose=False, log=lambda s: None)
+        text = json.dumps(self.SPEC)
+        b.on_start(); b.on_setup(text)
+        self.assertEqual(b.mode, 'drop')
+        b.on_cc(15, 46, 114); self.assertEqual(b.forwarded, 0)
+        b.setup_at = -9; b.on_start(); b.on_setup(text)            # play again: same setup
+        self.assertEqual((b.mode, b.bars), ('forward', 4))
+        b.on_cc(15, 46, 114); b.on_cc(0, 104, 127); b.on_cc(0, 123, 0); b.on_cc(15, 120, 0)
+        self.assertEqual((b.forwarded, b.refused), (2, 2))       # CC 123 on ch 1 and CC 120 on ch 16 refused
+
+    def test_extra_scales(self):
+        import awbridge
+        aw = mixer()[1].aw
+        self.assertEqual(awbridge.extra(aw, 46, 114)[1], 'fader in6 +0.0 dB')
+        self.assertEqual(awbridge.extra(aw, 68, 54)[1], 'aux6 in8 -30.0 dB')
+        self.assertEqual(awbridge.extra(aw, 20, 61)[1], 'fb1 48%')
+        self.assertEqual(awbridge.extra(aw, 38, 24)[1], 'pan in8 -10')
+        self.assertEqual(awbridge.extra(aw, 49, 10), (None, None))
 
 if __name__ == '__main__':
     unittest.main()

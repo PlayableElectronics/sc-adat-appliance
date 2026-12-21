@@ -1,0 +1,649 @@
+"""Control library for the Yamaha AW2816 over MIDI (Parameter Change, key remote, function calls).
+
+Everything here comes from ../live-processor/aw2816/address-map.json, which was measured on the
+real mixer (see ../live-processor/aw2816/AUTOMATION.md). Standard library only.
+
+Layers:
+  RawMidi      ALSA rawmidi device (e.g. /dev/snd/midiC2D0), non-blocking, SysEx framing
+  AW           memory read/write, bits, key presses, function calls, snapshot/restore
+  Mixer        named controls: faders in dB, ON, pan, sends, routing, EQ, patching, effects, scenes
+"""
+import json, os, select, time
+from collections import deque
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MAP_PATH = os.path.join(HERE, '..', 'live-processor', 'aw2816', 'address-map.json')
+EDIT_SIZE = 1430          # edit buffer 0x0000-0x0595
+SETUP_SIZE = 256
+
+# ---------------------------------------------------------------- tables
+with open(MAP_PATH) as _f:
+    MAP = json.load(_f)
+FADER_DB = MAP['fader_db']['values']                 # index 0 = -inf (None)
+FREQ_HZ = MAP['effect_tables']['freq_hz']
+EQ_Q = MAP['effect_tables']['eq_q']
+REV_TIME_S = MAP['effect_tables']['rev_time_s']
+GATE_HOLD_MS = MAP['effect_tables']['gate_hold_ms_48k']
+GATE_DECAY_MS = MAP['effect_tables']['gate_decay_ms_48k']
+
+# Panel key table (Owner's Manual p. 413, typos fixed: key7 bit4 SEL3, key6 bit5 MARK>)
+KEY_TABLE = [
+    ['SONG', 'PATCH', 'AUX3', 'MON9-16', 'CTRL', 'SEL7', 'ON3', 'ONRTN1'],
+    ['CUE', 'REC6', 'REC13', 'AUTOMIX', 'REDO', 'NUM', 'SET', 'END'],
+    ['FILE', 'VIEW', 'AUX4', 'SHIFT', 'SEL1', 'SEL8', 'ON4', 'ONRTN2'],
+    ['METER', 'REC7', 'REC14', 'SCENE', 'JOGON', 'MARK<', 'REPEAT', 'CANCEL'],
+    ['CD', 'PAN', 'AUX5', 'F1', 'SEL2', 'SELST', 'ON5', 'SOLO'],
+    ['REC1', 'REC8', 'REC15', 'STORE', 'UP', 'MARK>', 'A', 'REW'],
+    ['QUICK', 'EQ', 'AUX6', 'F2', 'SEL3', 'SELRTN1', 'ON6', 'REMOTE'],
+    ['REC2', 'REC9', 'REC16', 'SCENE-', 'DOWN', 'MARK', 'B', 'FF'],
+    ['SETUP', 'DYN', 'HOME', 'F3', 'SEL4', 'SELRTN2', 'ON7', 'SAFE'],
+    ['REC3', 'REC10', 'RECST', 'SCENE+', 'LEFT', 'PUNCH', 'ROLL', 'STOP'],
+    ['UTILITY', 'AUX1', 'INPUT', 'F4', 'SEL5', 'ON1', 'ON8', None],
+    ['REC4', 'REC11', 'TRACK', 'RECALL', 'RIGHT', 'IN', 'TOP', 'PLAY'],
+    ['MIDI', 'AUX2', 'MONI1-8', 'F5', 'SEL6', 'ON2', 'ONST', 'FOOTSW'],
+    ['REC5', 'REC12', 'EDIT', 'UNDO', 'ENTER', 'OUT', 'RTZ', 'REC'],
+]
+KEYS = {n: (k, b) for k, row in enumerate(KEY_TABLE) for b, n in enumerate(row) if n}
+
+# Output-source codes (slot outs, OMNI outs, recorder inputs, effect inputs)
+OUTPUT_CODES = {}
+for _i in range(16): OUTPUT_CODES['RDR%d' % (_i + 1)] = _i
+OUTPUT_CODES.update({'AUX5': 34, 'AUX6': 35, 'EFF1': 36, 'EFF2': 38, 'STL': 42, 'STR': 43, 'ST': 42,
+                     'I-STL': 44, 'I-STR': 45, 'I-R1L': 76, 'I-R1R': 77, 'I-R2L': 78, 'I-R2R': 79})
+for _i in range(8):
+    OUTPUT_CODES['BUS%d' % (_i + 1)] = 46 + _i
+    OUTPUT_CODES['DIR%d' % (_i + 1)] = 54 + _i
+    OUTPUT_CODES['I-I%d' % (_i + 1)] = 68 + _i
+for _i in range(4): OUTPUT_CODES['AUX%d' % (_i + 1)] = 62 + _i
+for _i in range(16): OUTPUT_CODES['I-M%d' % (_i + 1)] = 80 + _i
+CODE_NAMES = {}
+for _n, _c in OUTPUT_CODES.items():
+    if _n != 'ST': CODE_NAMES.setdefault(_c, _n)
+INPUT_SOURCES = {**{'AD%d' % (i + 1): 16 + i for i in range(8)}, **{'SLOT%d' % (i + 1): 24 + i for i in range(8)}}
+
+
+class AWError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- channels
+def channel(name):
+    """'in3' -> ('in', 3, index in the 26-channel order). Also mon1-16, rtn1-2, st (index 26)."""
+    n = str(name).lower().replace(' ', '')
+    for kind, count, base in (('in', 8, 0), ('mon', 16, 8), ('rtn', 2, 24)):
+        if n.startswith(kind) and n[len(kind):].isdigit():
+            k = int(n[len(kind):])
+            if 1 <= k <= count:
+                return kind, k, base + k - 1
+    if n in ('st', 'stereo'):
+        return 'st', 1, 26
+    raise AWError('unknown channel %r (use in1-8, mon1-16, rtn1-2, st)' % name)
+
+
+def db_to_fader(db):
+    """Nearest raw fader value for a dB figure ('-inf' or None -> 0)."""
+    if db is None or (isinstance(db, str) and db.lower() in ('-inf', 'off')) or float(db) < -80:
+        return 0
+    db = float(db)
+    return min(range(1, 128), key=lambda i: (abs(FADER_DB[i] - db), i))
+
+
+def fader_to_db(raw):
+    return None if raw == 0 else FADER_DB[raw]
+
+
+def _nearest(table, value):
+    return min(range(len(table)), key=lambda i: abs(table[i] - float(value)))
+
+
+# ---------------------------------------------------------------- effect types
+_EQ3 = ['LSH F', 'LSH G', 'EQ F', 'EQ G', 'EQ Q', 'HSH F', 'HSH G']
+_REV = ['REV TIME', 'INI.DLY', 'HI.RATIO', 'LO.RATIO', 'DIFF.', 'DENSITY', 'E/R DLY', 'E/R BAL.', 'HPF', 'LPF',
+        'GATE LVL', 'ATTACK', 'HOLD', 'DECAY']
+_ER = ['TYPE', 'ROOMSIZE', 'LIVENESS', 'INI.DLY', 'DIFF.', 'DENSITY', 'ER NUM.', 'FB.GAIN', 'HI.RATIO', 'HPF', 'LPF']
+_RV5 = ['REV TIME', 'INI.DLY', 'HI.RATIO', 'DIFF.', 'DENSITY', 'HPF', 'LPF']
+_DER = ['DELAY L', 'DELAY R', 'FB.DLY', 'FB.GAIN', 'HI.RATIO', 'TYPE', 'ROOMSIZE', 'LIVENESS', 'INI.DLY', 'DIFF.',
+        'DENSITY', 'ER NUM.', 'HPF', 'LPF']
+_DRV = ['DELAY L', 'DELAY R', 'FB.DLY', 'FB.GAIN', 'DELAY HI', 'REV TIME', 'INI.DLY', 'REV HI', 'DIFF.', 'DENSITY',
+        'HPF', 'LPF']
+# type number = factory program number - 1. Slot lists exclude MIX BAL (its own byte).
+# 'NAME:2' = a 32-bit value over two slots (high word first): delays up to 2730 ms, ring-mod OSC FREQ.
+EFFECT_TYPES = [
+    ('Reverb Hall', _REV), ('Reverb Room', _REV), ('Reverb Stage', _REV), ('Reverb Plate', _REV),
+    ('Early Ref.', _ER), ('Gate Reverb', _ER), ('Reverse Gate', _ER),
+    ('Mono Delay', ['DELAY:2', 'FB.GAIN', 'HI.RATIO', 'HPF', 'LPF']),
+    ('Stereo Delay', ['DELAY L', 'FB.G L', 'DELAY R', 'FB.G R', 'HI.RATIO', 'HPF', 'LPF']),
+    ('Mod.Delay', ['DELAY:2', 'FB.GAIN', 'HI.RATIO', 'FREQ.', 'DEPTH', 'WAVE', 'HPF', 'LPF']),
+    ('Delay LCR', ['DELAY L:2', 'DELAY C:2', 'DELAY R:2', 'LEVEL L', 'LEVEL C', 'LEVEL R', 'FB.DLY:2', 'FB.GAIN',
+                   'HI.RATIO', 'HPF', 'LPF']),
+    ('Echo', ['DELAY L', 'FB.DLY L', 'FB.G L', 'DELAY R', 'FB.DLY R', 'FB.G R', 'L->R FBG', 'R->L FBG',
+              'HI.RATIO', 'HPF', 'LPF']),
+    ('Chorus', ['FREQ.', 'PM DEP.', 'AM DEP.', 'MOD.DLY', 'WAVE'] + _EQ3),
+    ('Flange', ['FREQ.', 'DEPTH', 'MOD.DLY', 'FB.GAIN', 'WAVE'] + _EQ3),
+    ('Symphonic', ['FREQ.', 'DEPTH', 'MOD.DLY', 'WAVE'] + _EQ3),
+    ('Phaser', ['FREQ.', 'DEPTH', 'FB.GAIN', 'OFFSET', 'STAGE', 'LSH F', 'LSH G', 'HSH F', 'HSH G']),
+    ('Auto Pan', ['FREQ.', 'DEPTH', 'DIR.', 'WAVE'] + _EQ3),
+    ('Tremolo', ['FREQ.', 'DEPTH', 'WAVE'] + _EQ3),
+    ('HQ.Pitch', ['PITCH', 'FINE', 'DELAY', 'FB.GAIN', 'MODE']),
+    ('Dual Pitch', ['PITCH 1', 'FINE 1', 'PAN 1', 'DELAY 1', 'FB.G 1', 'LEVEL 1', 'PITCH 2', 'FINE 2', 'PAN 2',
+                    'DELAY 2', 'FB.G 2', 'LEVEL 2', 'MODE']),
+    ('Rotary', ['ROTATE', 'SPEED', 'DRIVE', 'ACCEL', 'LOW', 'HIGH', 'SLOW', 'FAST']),
+    ('Ring Mod.', ['SOURCE', 'OSC FREQ:2', 'FM FREQ', 'FM DEPTH']),
+    ('Mod.Filter', ['FREQ.', 'DEPTH', 'TYPE', 'OFFSET', 'RESO.', 'PHASE', 'LEVEL']),
+    ('Distortion', ['DST TYPE', 'DRIVE', 'MASTER', 'TONE', 'N.GATE']),
+    ('Amp Simulate', ['AMP TYPE', 'DST TYPE', 'N.GATE', 'DRIVE', 'MASTER', 'CAB DEP', 'BASS', 'MIDDLE', 'TREBLE',
+                      'EQ F', 'EQ G', 'EQ Q']),
+    ('Dyna.Filter', ['SOURCE', 'SENSE', 'TYPE', 'OFFSET', 'RESO.', 'DIR.', 'DECAY', 'LEVEL']),
+    ('Dyna.Flange', ['SOURCE', 'SENSE', 'FB.GAIN', 'OFFSET', 'DIR.', 'DECAY'] + _EQ3),
+    ('Dyna.Phaser', ['SOURCE', 'SENSE', 'FB.GAIN', 'OFFSET', 'STAGE', 'DIR.', 'DECAY', 'LSH F', 'LSH G', 'HSH F',
+                     'HSH G']),
+    ('Rev+Chorus', _RV5 + ['FREQ.', 'PM DEP.', 'AM DEP.', 'MOD.DLY', 'WAVE', 'REV/CHO']),
+    ('Rev->Chorus', _RV5 + ['FREQ.', 'PM DEP.', 'AM DEP.', 'MOD.DLY', 'WAVE', 'REV.BAL']),
+    ('Rev+Flange', _RV5 + ['FREQ.', 'DEPTH', 'MOD.DLY', 'FB.GAIN', 'WAVE', 'REV/FLG']),
+    ('Rev->Flange', _RV5 + ['FREQ.', 'DEPTH', 'MOD.DLY', 'FB.GAIN', 'WAVE', 'REV.BAL']),
+    ('Rev+Sympho.', _RV5 + ['FREQ.', 'DEPTH', 'MOD.DLY', 'WAVE', 'REV/SYM']),
+    ('Rev->Sympho.', _RV5 + ['FREQ.', 'DEPTH', 'MOD.DLY', 'WAVE', 'REV.BAL']),
+    ('Rev->Pan', _RV5 + ['FREQ.', 'DEPTH', 'DIR.', 'WAVE', 'REV.BAL']),
+    ('Delay+ER.', _DER + ['DLY/ER']),
+    ('Delay->ER.', _DER + ['DLY.BAL']),
+    ('Delay+Rev', _DRV + ['DLY/REV']),
+    ('Delay->Rev', _DRV + ['DLY.BAL']),
+    ('Dist->Delay', ['DST TYPE', 'DRIVE', 'MASTER', 'TONE', 'N.GATE', 'DELAY:2', 'FB.GAIN', 'HI.RATIO',
+                     'FREQ.', 'DEPTH', 'DLY BAL']),
+    ('Multi Filter', ['TYPE 1', 'TYPE 2', 'TYPE 3', 'FREQ. 1', 'FREQ. 2', 'FREQ. 3', 'LEVEL 1', 'LEVEL 2',
+                      'LEVEL 3', 'RESO. 1', 'RESO. 2', 'RESO. 3']),
+]
+HQ_PITCH = 18          # effect 2 only
+# Every type's layout and decoded factory values were compared with the AW2816 screen (camera, 2026-12-21).
+# Open point: Chorus shows AM DEP. before PM DEP. on screen, Rev+Chorus the reverse; equal factory values.
+VERIFIED_TYPES = {n for n, _ in EFFECT_TYPES}
+
+
+def layout(type_no):
+    """[(name, first slot, width in slots)] for an effect type."""
+    out, slot = [], 0
+    for entry in EFFECT_TYPES[type_no][1]:
+        name, _, w = entry.partition(':')
+        w = int(w or 1)
+        out.append((name, slot, w)); slot += w
+    return out
+
+
+def _norm(s):
+    return ''.join(c for c in s.upper() if c.isalnum() or c in '+>')
+
+
+def effect_type(name_or_number):
+    """Type number from a name ('reverb hall', 'Delay+Rev') or factory program number (int, 1-41)."""
+    if isinstance(name_or_number, int) or str(name_or_number).isdigit():
+        n = int(name_or_number) - 1
+        if 0 <= n < len(EFFECT_TYPES): return n
+        raise AWError('factory effect programs are 1-41')
+    want = _norm(name_or_number)
+    for i, (n, _) in enumerate(EFFECT_TYPES):
+        if _norm(n) == want: return i
+    raise AWError('unknown effect type %r' % name_or_number)
+
+
+# Unit conversion for effect parameters: (to_user(raw) -> value, to_raw(value) -> raw).
+_ENUMS = {
+    'WAVE': ['Sine', 'Tri', 'Square'], 'DST TYPE': ['DST1', 'DST2', 'OVD1', 'OVD2', 'CRUNCH'],
+    'ROTATE': ['STOP', 'START'], 'SPEED': ['SLOW', 'FAST'],
+    'AMP TYPE': ['STK-M1', 'STK-M2', 'THRASH', 'MIDBST', 'CMB-PG', 'CMB-VR', 'CMB-DX', 'CMB-TW', 'MINI', 'FLAT'],
+}
+_FILTER_TYPES = ['LPF', 'HPF', 'BPF']
+
+
+def _enum(e):
+    return (lambda r: e[r] if r < len(e) else r), (lambda v: [x.upper() for x in e].index(str(v).upper()) if str(v).upper() in [x.upper() for x in e] else int(v))
+
+
+def _lin(scale, offset=0.0):
+    return (lambda r: round((r + offset) * scale, 4)), (lambda v: int(round(float(v) / scale - offset)))
+
+
+def _table(t, base=0, thru_low=False, thru_high=None):
+    def to_user(r):
+        if thru_low and r == 0: return 'Thru'
+        if thru_high is not None and r == thru_high: return 'Thru'
+        i = r + base - (1 if thru_low else 0)
+        return t[i] if 0 <= i < len(t) else r          # out of table: the slot layout is wrong, show raw
+
+    def to_raw(v):
+        if str(v).lower() == 'thru':
+            if thru_low: return 0
+            if thru_high is not None: return thru_high
+            raise AWError('no Thru setting')
+        return _nearest(t, v) - base + (1 if thru_low else 0)
+    return to_user, to_raw
+
+
+def param_codec(type_no, pname):
+    """(to_user, to_raw) for one parameter; raw passthrough when the scaling is not known."""
+    p = pname.upper().partition(':')[0]
+    tname = EFFECT_TYPES[type_no][0]
+    if p in _ENUMS: return _enum(_ENUMS[p])
+    if p == 'TYPE' or p.startswith('TYPE '):
+        if tname in ('Gate Reverb', 'Reverse Gate'): return _enum(['Type-A', 'Type-B'])
+        if tname in ('Mod.Filter', 'Dyna.Filter', 'Multi Filter'): return _enum(_FILTER_TYPES)
+        return _enum(['S-Hall', 'L-Hall', 'Random', 'Reverse', 'Plate', 'Spring'])
+    if p == 'SOURCE': return _enum(['OSC', 'SELF'] if tname == 'Ring Mod.' else ['INPUT', 'MIDI'])
+    if p == 'DIR.':
+        if tname.startswith('Dyna'): return _enum(['UP', 'DOWN'])
+        return _enum(['L<->R', 'L->R', 'L<-R', 'Turn L', 'Turn R'])
+    if p == 'LSH F': return _table(FREQ_HZ)
+    if p == 'EQ F': return _table(FREQ_HZ, 27)
+    if p == 'HSH F': return _table(FREQ_HZ, 15)
+    if p.startswith('FREQ. ') and tname == 'Multi Filter': return _table(FREQ_HZ, 5)
+    if p == 'HPF': return _table(FREQ_HZ, 0, thru_low=True)
+    if p == 'LPF': return _table(FREQ_HZ, 15, thru_high=101)
+    if p == 'EQ Q': return _table(EQ_Q)
+    if p == 'REV TIME': return _table(REV_TIME_S)
+    if p == 'HOLD': return _table(GATE_HOLD_MS)
+    if p == 'DECAY': return _table(GATE_DECAY_MS)
+    if p in ('LSH G', 'EQ G', 'HSH G'): return _lin(0.5, -24)
+    if p.startswith('FB.G') or p.endswith('FBG'): return _lin(1, -99)
+    if p in ('HI.RATIO', 'LO.RATIO', 'DELAY HI', 'REV HI'): return _lin(0.1, 1)
+    if p in ('FREQ.', 'FM FREQ', 'SLOW', 'FAST'): return _lin(0.05, 1)
+    if p == 'OSC FREQ': return _lin(0.1)
+    if p.startswith('DELAY') or p.startswith('FB.DLY') or p in ('INI.DLY', 'MOD.DLY', 'E/R DLY'):
+        return _lin(0.1)
+    if p == 'GATE LVL':
+        return (lambda r: 'OFF' if r == 0 else r - 61), (lambda v: 0 if str(v).upper() == 'OFF' else int(v) + 61)
+    if p == 'PITCH' and tname == 'HQ.Pitch': return _lin(1, -12)
+    if p.startswith('PITCH '): return _lin(1, -24)
+    if p.startswith('PAN '): return _lin(1, -16)
+    if p.startswith('LEVEL ') and tname in ('Delay LCR', 'Dual Pitch'): return _lin(1, -100)
+    if p.startswith('FINE'): return _lin(1, -50)
+    if p in ('MODE', 'ER NUM.'): return _lin(1, 1)
+    if p == 'ROOMSIZE': return _lin(0.1, 1)
+    if p == 'STAGE': return _lin(2, 1)
+    if p == 'PHASE': return _lin(5.625)            # 0.00-354.38 deg in 64 steps (manual; not seen off 0)
+    if p == 'TONE': return _lin(1, -10)
+    return (lambda r: r), (lambda v: int(v))
+
+
+# ---------------------------------------------------------------- MIDI framing
+def frames(buf):
+    """Split raw MIDI bytes into messages; returns (messages, remaining bytes)."""
+    out, i = [], 0
+    while i < len(buf):
+        b = buf[i]
+        if b == 0xF0:
+            j = buf.find(b'\xf7', i)
+            if j < 0: break
+            out.append(bytes(buf[i:j + 1])); i = j + 1
+        elif b >= 0xF8:
+            i += 1                                   # realtime: ignore
+        elif b & 0x80:
+            n = {0x80: 3, 0x90: 3, 0xA0: 3, 0xB0: 3, 0xC0: 2, 0xD0: 2, 0xE0: 3}.get(b & 0xF0)
+            if n is None: n = {0xF1: 2, 0xF2: 3, 0xF3: 2}.get(b, 1)
+            if i + n > len(buf): break
+            out.append(bytes(buf[i:i + n])); i += n
+        else:
+            i += 1
+    return out, bytes(buf[i:])
+
+
+class RawMidi:
+    """ALSA rawmidi device opened read/write, non-blocking."""
+
+    def __init__(self, dev=None):
+        self.dev = dev or os.environ.get('AW_MIDI', '/dev/snd/midiC2D0')
+        try:
+            self.fd = os.open(self.dev, os.O_RDWR | os.O_NONBLOCK)
+        except OSError as e:
+            raise AWError('cannot open %s: %s (is another program using the port?)' % (self.dev, e))
+        self.rest = b''
+
+    def fileno(self):
+        return self.fd
+
+    def send(self, data):
+        data = bytes(data); sent = 0
+        while sent < len(data):
+            try:
+                sent += os.write(self.fd, data[sent:])
+            except BlockingIOError:
+                select.select([], [self.fd], [], 0.1)
+
+    def recv(self, timeout):
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if r:
+            try:
+                self.rest += os.read(self.fd, 4096)
+            except BlockingIOError:
+                pass
+        msgs, self.rest = frames(self.rest)
+        return msgs
+
+    def close(self):
+        os.close(self.fd)
+
+
+# ---------------------------------------------------------------- device layer
+class AW:
+    """Memory-level access. channel = the AW2816's MIDI Rx/Tx channel (1-16)."""
+
+    def __init__(self, port, channel=1, pace=0.02, timeout=1.0, retries=3):
+        self.port, self.ch, self.pace, self.timeout, self.retries = port, channel - 1, pace, timeout, retries
+        self.events = deque(maxlen=1000)     # unsolicited messages (AW TX), oldest dropped
+
+    # --- raw messages
+    def _pc_head(self, kind):
+        return [0xF0, 0x43, kind | self.ch, 0x3E, 0x07]
+
+    def send(self, msg):
+        self.port.send(msg); time.sleep(self.pace)
+
+    def poll(self, timeout=0.0):
+        """Collect unsolicited messages into self.events; returns those that arrived."""
+        got = self.port.recv(timeout)
+        self.events.extend(got)
+        return got
+
+    # --- edit buffer
+    def read(self, addr, n):
+        out = []
+        while n > 0:
+            k = min(n, 120)
+            out += self._read_chunk(addr, k); addr += k; n -= k
+        return out
+
+    def _read_chunk(self, addr, n):
+        if addr < 0 or addr + n > EDIT_SIZE: raise AWError('read outside the edit buffer: %d+%d' % (addr, n))
+        want = bytes(self._pc_head(0x10) + [0x00, addr >> 7, addr & 0x7F])
+        for _ in range(self.retries):
+            self.port.send(self._pc_head(0x30) + [0x00, addr >> 7, addr & 0x7F, n, 0xF7])
+            end = time.time() + self.timeout
+            while time.time() < end:
+                for m in self.port.recv(0.05):
+                    if m[:8] == want and len(m) == 9 + 2 * n:
+                        d = m[8:-1]
+                        return [d[2 * i] << 4 | d[2 * i + 1] for i in range(n)]
+                    self.events.append(m)
+        raise AWError('no reply reading %d+%d (check MIDI cable, Rx/Tx channel, PARAMETER CHANGE RX/TX)' % (addr, n))
+
+    def write(self, addr, values, verify=False):
+        """Write bytes in ONE message (2-byte effect params must not be split). verify -> read back."""
+        values = [int(v) & 0xFF for v in values]
+        if addr < 0 or addr + len(values) > EDIT_SIZE: raise AWError('write outside the edit buffer')
+        msg = self._pc_head(0x10) + [0x00, addr >> 7, addr & 0x7F]
+        for v in values: msg += [v >> 4, v & 15]
+        self.send(msg + [0xF7])
+        if verify:
+            got = self.read(addr, len(values))
+            if got != values:
+                raise AWError('AW2816 refused the value at %d: wrote %s, reads %s' % (addr, values, got))
+
+    def get_bit(self, addr, bit):
+        return bool(self.read(addr, 1)[0] >> bit & 1)
+
+    def set_bit(self, addr, bit, on, verify=True):
+        v = self.read(addr, 1)[0]
+        nv = v | (1 << bit) if on else v & ~(1 << bit)
+        if nv != v: self.write(addr, [nv], verify=verify)
+
+    def snapshot(self):
+        return self.read(0, EDIT_SIZE)
+
+    def restore(self, snap, verify=True):
+        """Write back only the bytes that differ, in even-aligned 32-byte blocks."""
+        if len(snap) != EDIT_SIZE: raise AWError('snapshot must have %d bytes' % EDIT_SIZE)
+        now = self.snapshot(); written = 0
+        for fx in (1, 2):                    # an effect's type only changes by library recall
+            t = 1179 + 64 * (fx - 1)
+            if now[t] != snap[t]:
+                self.function(3, snap[t], 23 + fx); written += 1
+        if written: now = self.snapshot()
+        for start in range(0, EDIT_SIZE, 32):
+            end = min(start + 32, EDIT_SIZE)
+            if now[start:end] != list(snap[start:end]):
+                self.write(start, snap[start:end]); written += end - start
+        if verify:
+            after = self.snapshot()
+            bad = [a for a in range(EDIT_SIZE) if after[a] != snap[a]]
+            if bad: raise AWError('restore incomplete at %s' % bad[:10])
+        return written
+
+    # --- setup memory (read only: it also holds the MIDI port settings)
+    def setup_dump(self):
+        self.port.send([0xF0, 0x43, 0x20 | self.ch, 0x7E, 0x4C, 0x4D, 0x20, 0x20, 0x38, 0x43, 0x33, 0x36, 0x53, 0x20,
+                        0xF7])
+        end = time.time() + 3
+        while time.time() < end:
+            for m in self.port.recv(0.1):
+                if len(m) == 530 and m[14:16] == b'S ':
+                    if (-sum(m[6:-2])) & 0x7F != m[-2]: raise AWError('setup dump checksum')
+                    b = m[16:-2]
+                    return [b[2 * i] << 4 | b[2 * i + 1] for i in range(SETUP_SIZE)]
+                self.events.append(m)
+        raise AWError('no setup memory dump (BULK TX on?)')
+
+    # --- keys, function calls, program change
+    def key(self, name, hold=0.08, gap=0.25):
+        k, b = KEYS[name.upper()]
+        self.port.send(self._pc_head(0x10) + [0x43, 0x00, k, 8 | b, 0xF7]); time.sleep(hold)
+        self.port.send(self._pc_head(0x10) + [0x43, 0x00, k, b, 0xF7]); time.sleep(gap)
+
+    def function(self, fn, number, ch):
+        self.send(self._pc_head(0x10) + [0x02, fn, number, ch, 0xF7]); time.sleep(0.3)
+
+    def program_change(self, n):
+        self.send([0xC0 | self.ch, n])
+
+
+# ---------------------------------------------------------------- named controls
+class Mixer:
+    """Named, unit-aware controls on top of AW. All setters verify by reading back."""
+
+    def __init__(self, aw):
+        self.aw = aw
+
+    # faders / levels (0-127 raw, dB via the measured fader curve)
+    def _fader_addr(self, name):
+        n = str(name).lower()
+        if n.startswith('aux') and n[3:].isdigit() and 1 <= int(n[3:]) <= 6: return 60 + int(n[3:]) - 1
+        if n.startswith('bus') and n[3:].isdigit() and 1 <= int(n[3:]) <= 8: return 66 + int(n[3:]) - 1
+        kind, k, _ = channel(name)
+        return {'in': 33, 'mon': 41, 'rtn': 57, 'st': 59}[kind] + k - 1
+
+    def fader(self, name, db=None, raw=None):
+        a = self._fader_addr(name)
+        if db is not None or raw is not None:
+            self.aw.write(a, [raw if raw is not None else db_to_fader(db)], verify=True)
+        r = self.aw.read(a, 1)[0]
+        return {'raw': r, 'db': fader_to_db(r)}
+
+    def on(self, name, state=None):
+        kind, k, _ = channel(name)
+        addr, bit = {'in': (263, k - 1), 'rtn': (267, 3 + k), 'st': (267, 6)}.get(kind, (None, None))
+        if addr is None: raise AWError('ON is mapped for in1-8, rtn1-2 and st only')
+        if state is not None: self.aw.set_bit(addr, bit, bool(state))
+        return self.aw.get_bit(addr, bit)
+
+    def pan(self, name, value=None):
+        """-16 (L16) .. 0 (centre) .. +16 (R16). Inputs 1-8; 'st' sets the stereo balance."""
+        kind, k, _ = channel(name)
+        addr = 356 + k - 1 if kind == 'in' else 384 if kind == 'st' else None
+        if addr is None: raise AWError('pan is mapped for in1-8 and st (balance)')
+        if value is not None:
+            v = int(value)
+            if not -16 <= v <= 16: raise AWError('pan is -16..16')
+            self.aw.write(addr, [v + 16], verify=True)
+        return self.aw.read(addr, 1)[0] - 16
+
+    def send(self, name, aux, db=None, raw=None, on=None, post=None):
+        """AUX send of a channel (in/mon/rtn): level, ON switch, POST switch."""
+        _, _, i = channel(name)
+        if i > 25 or not 1 <= int(aux) <= 6: raise AWError('send: channel in/mon/rtn, aux 1-6')
+        a = 74 + 6 * i + int(aux) - 1
+        if db is not None or raw is not None:
+            self.aw.write(a, [raw if raw is not None else db_to_fader(db)], verify=True)
+        if on is not None: self.aw.set_bit(298 + i, int(aux) - 1, on)
+        if post is not None: self.aw.set_bit(272 + i, int(aux) - 1, post)
+        r = self.aw.read(a, 1)[0]
+        return {'raw': r, 'db': fader_to_db(r), 'on': self.aw.get_bit(298 + i, int(aux) - 1),
+                'post': self.aw.get_bit(272 + i, int(aux) - 1)}
+
+    def route(self, name, dest, state=None):
+        """Input to BUS 1-8 ('bus3') or stereo ('st')."""
+        kind, k, _ = channel(name)
+        if kind != 'in': raise AWError('routing is mapped for in1-8')
+        d = str(dest).lower()
+        if d == 'st': addr, bit = 351, k - 1
+        elif d.startswith('bus') and d[3:].isdigit() and 1 <= int(d[3:]) <= 8: addr, bit = 324 + k - 1, int(d[3:]) - 1
+        else: raise AWError('destination is bus1-8 or st')
+        if state is not None: self.aw.set_bit(addr, bit, state)
+        return self.aw.get_bit(addr, bit)
+
+    def phase(self, name, state=None):
+        kind, k, _ = channel(name)
+        if kind != 'in': raise AWError('phase is mapped for in1-8')
+        if state is not None: self.aw.set_bit(387, k - 1, state)
+        return self.aw.get_bit(387, k - 1)
+
+    def _onbit(self, addr, name, state):
+        kind, k, _ = channel(name)
+        if kind != 'in': raise AWError('mapped for in1-8 only')
+        if state is not None: self.aw.set_bit(addr, k - 1, state)
+        return self.aw.get_bit(addr, k - 1)
+
+    def eq_on(self, name, state=None): return self._onbit(479, name, state)
+    def dyn_on(self, name, state=None): return self._onbit(917, name, state)
+    def delay_on(self, name, state=None): return self._onbit(421, name, state)
+
+    EQ_BANDS = {'low': 0, 'lmid': 4, 'hmid': 8, 'high': 12}
+
+    def eq(self, name, band, q=None, f=None, gain_db=None):
+        """Channel EQ band (raw Q/F indexes; gain in dB, 0.5 dB steps). Channel F/Q tables are not mapped yet."""
+        _, _, i = channel(name)
+        base = 484 + 16 * i + self.EQ_BANDS[band.lower()]
+        if q is not None: self.aw.write(base, [int(q)], verify=True)
+        if f is not None: self.aw.write(base + 1, [int(f)], verify=True)
+        if gain_db is not None:
+            g = int(round(float(gain_db) * 2))
+            if not -36 <= g <= 36: raise AWError('gain is -18..+18 dB')
+            self.aw.write(base + 2, [g & 0xFF], verify=True)
+        q_, f_, g_ = self.aw.read(base, 3)
+        return {'q': q_, 'f': f_, 'gain_db': (g_ - 256 if g_ > 127 else g_) / 2}
+
+    def fade(self, name, seconds=None):
+        _, _, i = channel(name)
+        a = 1307 + i
+        if seconds is not None:
+            v = int(round(float(seconds) * 10))
+            if not 0 <= v <= 250: raise AWError('fade time is 0.0-25.0 s')
+            self.aw.write(a, [v], verify=True)
+        return self.aw.read(a, 1)[0] / 10
+
+    def group(self, name, kind, letter=None):
+        """kind 'fader' (A-D) or 'mute' (E-H); letter '' or 'none' to clear."""
+        _, _, i = channel(name)
+        if i > 25: raise AWError('groups are per channel (not st)')
+        addr, first = (1250, 'A') if kind == 'fader' else (1277, 'E')
+        if letter is not None:
+            if str(letter).lower() in ('', 'none', '-'): v = 0
+            else:
+                n = ord(str(letter).upper()) - ord(first)
+                if not 0 <= n <= 3: raise AWError('%s group is %s-%s' % (kind, first, chr(ord(first) + 3)))
+                v = 1 << n
+            self.aw.write(addr + i, [v], verify=True)
+        v = self.aw.read(addr + i, 1)[0]
+        return None if v == 0 else chr(ord(first) + v.bit_length() - 1)
+
+    # patching
+    def input_source(self, n, src=None):
+        a = 1334 + int(n) - 1
+        if src is not None:
+            s = str(src).upper().replace(' ', '')
+            if s not in INPUT_SOURCES: raise AWError('source is AD1-8 or SLOT1-8')
+            self.aw.write(a, [INPUT_SOURCES[s]], verify=True)
+        v = self.aw.read(a, 1)[0]
+        return {c: n_ for n_, c in INPUT_SOURCES.items()}.get(v, v)
+
+    def _code(self, addr, src):
+        if src is not None:
+            s = str(src).upper().replace(' ', '')
+            if s not in OUTPUT_CODES: raise AWError('unknown source %r' % src)
+            self.aw.write(addr, [OUTPUT_CODES[s]], verify=True)
+        v = self.aw.read(addr, 1)[0]
+        return CODE_NAMES.get(v, v)
+
+    def slot_out(self, n, src=None): return self._code(1366 + int(n) - 1, src)
+    def omni_out(self, n, src=None): return self._code(1362 + int(n) - 1, src)
+    def rec_input(self, track, src=None): return self._code(1346 + int(track) - 1, src)
+    def effect_input(self, fx, src=None): return self._code(1344 + int(fx) - 1, src)
+
+    # effects
+    def _fx_base(self, fx):
+        if int(fx) not in (1, 2): raise AWError('effect is 1 or 2')
+        return 1122 + 64 * (int(fx) - 1)
+
+    def fx_load(self, fx, program):
+        """Recall an effect library program (1-128; 1-41 are the factory types) into effect 1 or 2."""
+        prog = effect_type(program) + 1 if not str(program).isdigit() else int(program)
+        if not 1 <= prog <= 128: raise AWError('library program is 1-128')
+        if prog - 1 == HQ_PITCH and int(fx) == 1: raise AWError('HQ.Pitch loads into effect 2 only')
+        self.aw.function(3, prog - 1, 23 + int(fx))
+        return self.fx_info(fx)
+
+    def fx_info(self, fx):
+        b = self._fx_base(fx)
+        raw = self.aw.read(b, 58)
+        t = raw[57]
+        slots = [raw[16 + 2 * i] << 8 | raw[17 + 2 * i] for i in range(17)]
+        if t >= len(EFFECT_TYPES):
+            return {'fx': int(fx), 'type': t, 'type_name': 'type %d' % t, 'mix': raw[56], 'params': {}, 'raw_slots': slots}
+        params, used = {}, 0
+        for name, slot, w in layout(t):
+            v = slots[slot] << 16 | slots[slot + 1] if w == 2 else slots[slot]
+            params[name] = param_codec(t, name)[0](v); used = slot + w
+        return {'fx': int(fx), 'title': bytes(raw[0:16]).decode('ascii', 'replace').rstrip(), 'type': t,
+                'type_name': EFFECT_TYPES[t][0], 'verified_layout': EFFECT_TYPES[t][0] in VERIFIED_TYPES,
+                'mix': raw[56], 'params': params, 'raw_slots': slots[:max(used, 1)]}
+
+    def _param(self, t, param):
+        """(name, first slot, width) by name, or by slot number for raw access."""
+        if isinstance(param, int) or str(param).isdigit():
+            i = int(param)
+            if not 0 <= i <= 16: raise AWError('slot is 0-16')
+            for name, slot, w in layout(t):
+                if slot == i: return name, slot, w
+            return None, i, 1
+        want = _norm(str(param))
+        for name, slot, w in layout(t):
+            if _norm(name) == want: return name, slot, w
+        raise AWError('%s has no parameter %r (has: %s)' % (EFFECT_TYPES[t][0], param,
+                                                            ', '.join(n for n, _, _ in layout(t))))
+
+    def fx_param(self, fx, param, value=None, raw=None):
+        b = self._fx_base(fx)
+        t = self.aw.read(b + 57, 1)[0]
+        if str(param).upper().replace(' ', '') in ('MIX', 'MIXBAL', 'MIXBAL.'):
+            if value is not None or raw is not None: self.aw.write(b + 56, [int(raw if raw is not None else value)], verify=True)
+            return self.aw.read(b + 56, 1)[0]
+        name, slot, w = self._param(t, param)
+        to_user, to_raw = param_codec(t, name) if name else ((lambda r: r), int)
+        a = b + 16 + 2 * slot
+        if value is not None or raw is not None:
+            r = int(raw) if raw is not None else to_raw(value)
+            if r < 0 or r >= 1 << (16 * w): raise AWError('%s: value out of range' % (name or slot))
+            data = [r >> 24 & 0xFF, r >> 16 & 0xFF, r >> 8 & 0xFF, r & 0xFF] if w == 2 else [r >> 8, r & 0xFF]
+            self.aw.write(a, data, verify=True)        # one message: the AW ignores partial writes
+        d = self.aw.read(a, 2 * w)
+        v = 0
+        for x in d: v = v << 8 | x
+        return to_user(v)
+
+    # scenes
+    def scene_recall(self, n):
+        if not 0 <= int(n) <= 96: raise AWError('scene is 0-96')
+        self.aw.function(0x00, int(n), 0)
+
+    def scene_store(self, n):
+        if not 1 <= int(n) <= 96: raise AWError('scene store is 1-96')
+        self.aw.function(0x10, int(n), 0)
+
+    def title(self):
+        return bytes(self.aw.read(0, 16)).decode('ascii', 'replace').rstrip()

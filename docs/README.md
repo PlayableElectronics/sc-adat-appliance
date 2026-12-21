@@ -47,6 +47,8 @@ folder. When documents disagree, see [Which document wins](#which-document-wins)
 - [rustel-jack.md](audio/rustel-jack.md): Rustel native JACK backend and Csound fix
 - [../live-processor/README.md](../live-processor/README.md): native Rust 8-in/2-out live processor
 - [../live-processor/aw2816/README.md](../live-processor/aw2816/README.md): Yamaha AW2816 MIDI foundation
+- [../aw2816/README.md](../aw2816/README.md): AW2816 control library, `./lab aw` CLI and OSC bridge (tested on hardware)
+- [../live-processor/aw2816/AUTOMATION.md](../live-processor/aw2816/AUTOMATION.md): AW2816 architecture, ADAT link, every MIDI control layer, gaps and the plan to automate it fully (research, untested)
 
 ### `control/`: control surfaces and OSC
 - [chataigne-integration.md](control/chataigne-integration.md): Chataigne as an optional external controller

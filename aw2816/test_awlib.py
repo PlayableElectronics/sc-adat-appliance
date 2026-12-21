@@ -1,0 +1,280 @@
+"""Offline tests: run with  python3 -m unittest -v  in this directory (no hardware needed).
+
+Expected display values come from camera photos of the real AW2816 (see AUTOMATION.md)."""
+import io, json, os, socket, tempfile, unittest
+from contextlib import redirect_stdout
+
+import awlib, awctl, awosc
+from awlib import AW, AWError, Mixer
+from fakeaw import FakeAW
+
+
+def mixer():
+    fake = FakeAW()
+    return fake, Mixer(AW(fake, pace=0, timeout=0.05))
+
+
+class Tables(unittest.TestCase):
+    def test_fader_curve(self):
+        self.assertEqual(awlib.db_to_fader(0), 101)
+        self.assertEqual(awlib.db_to_fader(6), 127)
+        self.assertEqual(awlib.db_to_fader('-inf'), 0)
+        self.assertEqual(awlib.fader_to_db(19), -35)        # input 1 on the VIEW page
+        self.assertIsNone(awlib.fader_to_db(0))
+        for raw in range(1, 128):
+            self.assertEqual(awlib.db_to_fader(awlib.fader_to_db(raw)), raw)
+
+    def test_symphonic_photo(self):
+        t = awlib.effect_type('Symphonic')
+        raws = [249, 60, 599, 1, 12, 41, 18, 38, 14, 21, 33]
+        want = [12.5, 60, 59.9, 'Tri', 42.5, 8.5, 280, 7.0, 2.0, 170, 4.5]
+        names = awlib.EFFECT_TYPES[t][1]
+        for n, r, w in zip(names, raws, want):
+            to_user, to_raw = awlib.param_codec(t, n)
+            self.assertEqual(to_user(r), w, n)
+            self.assertEqual(to_raw(w), r, n)
+
+    def test_delay_rev_factory(self):
+        t = awlib.effect_type('delay+rev')
+        raws = [4100, 3980, 4100, 146, 0, 33, 250, 6, 10, 94, 0, 72, 46]
+        want = [410.0, 398.0, 410.0, 47, 0.1, 3.6, 25.0, 0.7, 10, 94, 'Thru', 3150, 46]
+        for n, r, w in zip(awlib.EFFECT_TYPES[t][1], raws, want):
+            self.assertEqual(awlib.param_codec(t, n)[0](r), w, n)
+
+    def test_reverb_tables(self):
+        t = awlib.effect_type(1)
+        self.assertEqual(awlib.param_codec(t, 'LPF')[0](101), 'Thru')
+        self.assertEqual(awlib.param_codec(t, 'LPF')[0](0), 50.0)
+        self.assertEqual(awlib.param_codec(t, 'HPF')[1]('thru'), 0)
+        self.assertEqual(awlib.param_codec(t, 'HPF')[0](1), 21.2)
+        self.assertEqual(awlib.param_codec(t, 'GATE LVL')[0](0), 'OFF')
+        self.assertEqual(awlib.param_codec(t, 'GATE LVL')[0](1), -60)
+        self.assertEqual(awlib.param_codec(t, 'REV TIME')[1](2.5), 22)
+        self.assertEqual(awlib.param_codec(t, 'HOLD')[0](215), 1960)
+        self.assertEqual(awlib.param_codec(t, 'DECAY')[0](159), 42300)
+
+    def test_screen_verified_layouts(self):
+        """Raw slots of factory programs -> values the AW2816 screen showed (camera pass, all 41 types)."""
+        cases = {
+            'Mono Delay': ([0, 2500, 139, 5, 0, 92], {'DELAY': 250.0, 'FB.GAIN': 40, 'HI.RATIO': 0.6, 'HPF': 'Thru', 'LPF': 10000}),
+            'Delay LCR': ([0, 2500, 0, 7500, 0, 5000, 180, 180, 180, 0, 7500, 139, 5, 0, 101],
+                          {'DELAY C': 750.0, 'LEVEL R': 80, 'FB.DLY': 750.0, 'FB.GAIN': 40, 'LPF': 'Thru'}),
+            'Ring Mod.': ([0, 0, 9055, 3, 60], {'SOURCE': 'OSC', 'OSC FREQ': 905.5, 'FM FREQ': 0.2, 'FM DEPTH': 60}),
+            'Early Ref.': ([1, 23, 7, 50, 7, 85, 10, 101, 3, 0, 95], {'TYPE': 'L-Hall', 'ROOMSIZE': 2.4, 'ER NUM.': 11,
+                                                                      'FB.GAIN': 2, 'LPF': 11800}),
+            'Dual Pitch': ([12, 37, 0, 600, 99, 200, 31, 47, 32, 300, 99, 160, 5],
+                           {'PITCH 1': -12, 'FINE 1': -13, 'PAN 1': -16, 'LEVEL 1': 100, 'PITCH 2': 7, 'PAN 2': 16,
+                            'LEVEL 2': 60, 'MODE': 6}),
+            'Rotary': ([1, 1, 80, 5, 100, 95, 12, 41], {'ROTATE': 'START', 'SPEED': 'FAST', 'SLOW': 0.65, 'FAST': 2.1}),
+            'Amp Simulate': ([1, 0, 2, 90, 60, 20, 95, 100, 91, 37, 26, 28],
+                             {'AMP TYPE': 'STK-M2', 'EQ F': 850, 'EQ G': 1.0, 'EQ Q': 0.4}),
+            'Dyna.Phaser': ([0, 62, 11, 29, 4, 0, 70], {'SOURCE': 'INPUT', 'FB.GAIN': -88, 'STAGE': 10, 'DIR.': 'UP', 'DECAY': 944}),
+            'Rev->Pan': ([49, 300, 7, 10, 82, 0, 94, 12, 98, 0, 0, 30], {'REV TIME': 6.0, 'LPF': 11200, 'FREQ.': 0.65, 'DIR.': 'L<->R'}),
+            'Dist->Delay': ([0, 90, 40, 4, 3, 0, 3850, 129, 2, 6, 78, 23], {'TONE': -6, 'DELAY': 385.0, 'FB.GAIN': 30, 'DLY BAL': 23}),
+            'Multi Filter': ([0, 2, 1, 74, 62, 60, 100, 100, 100, 2, 2, 2],
+                             {'TYPE 1': 'LPF', 'TYPE 2': 'BPF', 'TYPE 3': 'HPF', 'FREQ. 1': 2000, 'FREQ. 2': 1000, 'FREQ. 3': 900}),
+        }
+        for tname, (slots, want) in cases.items():
+            t = awlib.effect_type(tname)
+            for name, slot, w in awlib.layout(t):
+                if name in want:
+                    v = slots[slot] << 16 | slots[slot + 1] if w == 2 else slots[slot]
+                    self.assertEqual(awlib.param_codec(t, name)[0](v), want[name], '%s %s' % (tname, name))
+                    self.assertEqual(awlib.param_codec(t, name)[1](want[name]), v, '%s %s back' % (tname, name))
+
+    def test_hq_pitch_photo(self):
+        t = awlib.HQ_PITCH
+        got = [awlib.param_codec(t, n)[0](r) for n, r in zip(awlib.EFFECT_TYPES[t][1], [10, 64, 4000, 153, 6])]
+        self.assertEqual(got, [-2, 14, 400.0, 54, 7])
+
+    def test_types_and_codes(self):
+        self.assertEqual(len(awlib.EFFECT_TYPES), 41)
+        self.assertEqual(awlib.EFFECT_TYPES[40][0], 'Multi Filter')
+        self.assertEqual(awlib.effect_type('rev->chorus'), 29)
+        self.assertEqual(awlib.OUTPUT_CODES['BUS1'], 46)
+        self.assertEqual(awlib.OUTPUT_CODES['DIR8'], 61)
+        self.assertEqual(awlib.CODE_NAMES[42], 'STL')
+        self.assertEqual(awlib.channel('mon16')[2], 23)
+        self.assertEqual(awlib.channel('rtn2')[2], 25)
+        with self.assertRaises(AWError): awlib.channel('in9')
+
+    def test_frames(self):
+        msgs, rest = awlib.frames(b'\xf8\xc0\x05\xf0\x43\x10\xf7\xb0\x01')
+        self.assertEqual(msgs, [b'\xc0\x05', b'\xf0\x43\x10\xf7'])
+        self.assertEqual(rest, b'\xb0\x01')
+
+
+class Device(unittest.TestCase):
+    def test_read_write_and_refusal(self):
+        fake, m = mixer()
+        m.aw.write(400, [1, 2, 3], verify=True)
+        self.assertEqual(m.aw.read(399, 5), [0, 1, 2, 3, 0])
+        with self.assertRaises(AWError): m.aw.write(33, [200], verify=True)   # fader > 127 refused
+        with self.assertRaises(AWError): m.aw.write(1429, [1, 2])
+
+    def test_long_read_chunks(self):
+        fake, m = mixer()
+        fake.mem[1000:1300] = [i % 256 for i in range(300)]
+        self.assertEqual(m.aw.read(1000, 300), fake.mem[1000:1300])
+
+    def test_snapshot_restore(self):
+        fake, m = mixer()
+        snap = m.aw.snapshot()
+        m.fader('in1', db=-20); m.on('in2', False); m.fx_load(1, 'Symphonic'); m.fx_param(1, 'depth', 33)
+        self.assertNotEqual(m.aw.snapshot(), snap)
+        m.aw.restore(snap)
+        self.assertEqual(m.aw.snapshot(), snap)
+
+    def test_keys_and_functions(self):
+        fake, m = mixer()
+        m.aw.key('HOME')
+        self.assertEqual(fake.keys, [(8, 2, True), (8, 2, False)])
+        m.scene_recall(3)
+        self.assertEqual(fake.functions[-1], (0, 3, 0))
+        with self.assertRaises(AWError): m.scene_store(0)
+
+    def test_setup_dump(self):
+        fake, m = mixer()
+        self.assertEqual(bytes(m.aw.setup_dump()[240:246]), b'AW2816')
+
+
+class Controls(unittest.TestCase):
+    def test_fader_on_pan(self):
+        fake, m = mixer()
+        self.assertEqual(m.fader('in3', db=-10)['raw'], 57)
+        self.assertEqual(fake.mem[35], 57)
+        self.assertEqual(m.fader('st', db=0)['db'], 0.0)
+        self.assertEqual(fake.mem[59], 101)
+        self.assertEqual(m.fader('bus2', raw=0)['db'], None)
+        self.assertFalse(m.on('in2', False)); self.assertEqual(fake.mem[263], 0xFD)
+        self.assertTrue(m.on('rtn2', True)); self.assertEqual(fake.mem[267], 1 << 5)
+        self.assertEqual(m.pan('in1', -8), -8); self.assertEqual(fake.mem[356], 8)
+        with self.assertRaises(AWError): m.pan('in1', 20)
+        with self.assertRaises(AWError): m.on('mon1', True)
+
+    def test_send_route_groups_fade(self):
+        fake, m = mixer()
+        r = m.send('mon2', 5, db=-6, on=True, post=True)       # mon2 = channel index 9
+        self.assertEqual(fake.mem[74 + 6 * 9 + 4], awlib.db_to_fader(-6))
+        self.assertTrue(r['on'] and r['post'])
+        self.assertEqual(fake.mem[298 + 9], 1 << 4)
+        self.assertTrue(m.route('in4', 'bus3', True)); self.assertEqual(fake.mem[327], 4)
+        self.assertTrue(m.route('in4', 'st', True)); self.assertEqual(fake.mem[351], 8)
+        self.assertEqual(m.group('rtn1', 'mute', 'G'), 'G'); self.assertEqual(fake.mem[1277 + 24], 4)
+        self.assertIsNone(m.group('rtn1', 'mute', 'none'))
+        self.assertEqual(m.fade('st', 2.5), 2.5); self.assertEqual(fake.mem[1333], 25)
+        with self.assertRaises(AWError): m.fade('in1', 30)
+        self.assertEqual(m.eq('in1', 'high', gain_db=-3.5)['gain_db'], -3.5)
+        self.assertEqual(fake.mem[484 + 14], 256 - 7)
+
+    def test_patching(self):
+        fake, m = mixer()
+        self.assertEqual(m.input_source(1, 'slot1'), 'SLOT1'); self.assertEqual(fake.mem[1334], 24)
+        self.assertEqual(m.slot_out(1, 'bus1'), 'BUS1'); self.assertEqual(fake.mem[1366], 46)
+        self.assertEqual(m.omni_out(3, 'aux3'), 'AUX3'); self.assertEqual(fake.mem[1364], 64)
+        self.assertEqual(m.rec_input(13, 'bus4'), 'BUS4')
+        with self.assertRaises(AWError): m.slot_out(1, 'nowhere')
+
+    def test_effects(self):
+        fake, m = mixer()
+        info = m.fx_load(1, 'reverb hall')
+        self.assertEqual((info['type'], info['type_name']), (0, 'Reverb Hall'))
+        self.assertEqual(fake.functions[-1], (3, 0, 24))
+        self.assertEqual(m.fx_param(1, 'rev time', 2.5), 2.5)
+        self.assertEqual(fake.mem[1138:1140], [0, 22])
+        self.assertEqual(m.fx_param(1, 'ini.dly', 400.0), 400.0)
+        self.assertEqual(fake.mem[1140:1142], [0x0F, 0xA0])            # 4000, both bytes in one message
+        self.assertEqual(m.fx_param(1, 'lpf', 'Thru'), 'Thru')
+        self.assertEqual(m.fx_param(1, 'mix', 70), 70); self.assertEqual(fake.mem[1178], 70)
+        with self.assertRaises(AWError): m.fx_param(1, 'depth', 3)
+        with self.assertRaises(AWError): m.fx_load(1, 19)                # HQ.Pitch is effect 2 only
+        self.assertEqual(m.fx_load(2, 19)['type_name'], 'HQ.Pitch')
+        self.assertEqual(m.fx_param(2, 'pitch', -5), -5)
+        self.assertEqual(m.fx_info(2)['params']['PITCH'], -5)
+        m.fx_load(1, 'mono delay')
+        self.assertEqual(m.fx_param(1, 'delay', 1234.5), 1234.5)
+        self.assertEqual(fake.mem[1138:1142], [0, 0, 12345 >> 8, 12345 & 255])     # 32-bit, one message
+        self.assertEqual(m.fx_param(1, 'fb.gain', -20), -20)
+        self.assertEqual(m.fx_info(1)['params']['DELAY'], 1234.5)
+
+
+class Cli(unittest.TestCase):
+    def run_cli(self, *argv):
+        fake = FakeAW(); buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = awctl.main(list(argv), port=fake)
+        return rc, buf.getvalue(), fake
+
+    def test_commands(self):
+        rc, out, fake = self.run_cli('--json', 'fader', 'in1', '-10')
+        self.assertEqual((rc, json.loads(out)), (0, {'raw': 57, 'db': -10.0}))
+        rc, out, fake = self.run_cli('fx', '1', 'set', 'rev time', '3.6')
+        self.assertEqual(rc, 0); self.assertEqual(out.strip(), '3.6')
+        rc, out, _ = self.run_cli('key', 'NOPE')
+        self.assertEqual(rc, 1)
+        rc, out, _ = self.run_cli('scene', 'store', '5')
+        self.assertEqual(rc, 1)                                    # needs --yes
+        rc, out, _ = self.run_cli('--json', 'status')
+        self.assertEqual(json.loads(out)['inputs']['in1']['fader_db'], 0.0)
+
+    def test_snapshot_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, 's.json')
+            self.assertEqual(self.run_cli('snapshot', f)[0], 0)
+            self.assertEqual(self.run_cli('snapshot', f)[0], 1)
+            self.assertEqual(self.run_cli('restore', f)[0], 0)
+
+
+class Osc(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeAW()
+        self.m = Mixer(AW(self.fake, pace=0, timeout=0.05))
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.srv.bind(('127.0.0.1', 0))
+        self.cli = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.cli.bind(('127.0.0.1', 0))
+        self.cli.settimeout(1)
+        self.b = awosc.Bridge(self.m, self.srv)
+
+    def tearDown(self):
+        self.srv.close(); self.cli.close()
+
+    def call(self, path, *args):
+        self.b.handle(path, list(args), self.cli.getsockname())
+        return awosc.osc_decode(self.cli.recvfrom(4096)[0])[0]
+
+    def test_codec_roundtrip(self):
+        data = awosc.osc_encode('/aw/fader', 'in1', -10.5, 3)
+        self.assertEqual(awosc.osc_decode(data), [('/aw/fader', ['in1', -10.5, 3])])
+        bundle = b'#bundle\0' + b'\0' * 8 + len(data).to_bytes(4, 'big') + data
+        self.assertEqual(awosc.osc_decode(bundle), [('/aw/fader', ['in1', -10.5, 3])])
+
+    def test_set_query_error(self):
+        self.assertEqual(self.call('/aw/ping'), ('/aw/pong', []))
+        self.assertEqual(self.call('/aw/fader', 'in2', -10.0), ('/aw/fader', ['in2', -10.0]))
+        self.assertEqual(self.fake.mem[34], 57)
+        self.assertEqual(self.call('/aw/fader', 'in2'), ('/aw/fader', ['in2', -10.0]))
+        self.assertEqual(self.call('/aw/fader', 'in2', -99.0)[1][1], float('-inf'))
+        self.assertEqual(self.call('/aw/on', 'in1', 0), ('/aw/on', ['in1', 0]))
+        self.assertEqual(self.call('/aw/fx/load', 1, 'Symphonic'), ('/aw/fx/load', [1, 'Symphonic']))
+        self.assertEqual(self.call('/aw/fx/param', 1, 'EQ F', 280.0), ('/aw/fx/param', [1, 'EQ F', 280.0]))
+        self.assertEqual(self.call('/aw/slot', 2, 'DIR3'), ('/aw/slot', [2, 'DIR3']))
+        path, args = self.call('/aw/fader', 'in9', 0.0)
+        self.assertEqual((path, args[0]), ('/aw/error', '/aw/fader'))
+        self.assertEqual(self.call('/aw/nope')[0], '/aw/error')
+
+    def test_coalesce(self):
+        a = ('127.0.0.1', 1)
+        batch = [('/aw/fader', ['in1', -20.0], a), ('/aw/fader', ['in2', -5.0], a), ('/aw/fader', ['in1'], a),
+                 ('/aw/fader', ['in1', -10.0], a)]
+        self.assertEqual(awosc.Bridge.coalesce(batch),
+                         [('/aw/fader', ['in2', -5.0], a), ('/aw/fader', ['in1'], a), ('/aw/fader', ['in1', -10.0], a)])
+
+    def test_feedback(self):
+        self.assertEqual(self.call('/aw/subscribe'), ('/aw/subscribed', [self.cli.getsockname()[1]]))
+        msg = bytes([0xF0, 0x43, 0x10, 0x3E, 0x07, 0x00, 0x00, 33, 6, 5, 0xF7])    # input 1 fader moved to 101
+        self.b.feedback([msg])
+        got = [awosc.osc_decode(self.cli.recvfrom(4096)[0])[0] for _ in range(2)]
+        self.assertEqual(got, [('/aw/changed', [33, 101]), ('/aw/fader', ['in1', 0.0])])
+
+
+if __name__ == '__main__':
+    unittest.main()

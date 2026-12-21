@@ -190,12 +190,26 @@
       "len": 16,
       "name": "effect 1 program name",
       "format": "ASCII",
-      "evidence": "guided (library recall)"
+      "evidence": "library recall sweep 1-41"
     },
     {
-      "addr": 1139,
-      "name": "effect 1 parameters, mostly 2 bytes each; meanings per effect type",
-      "evidence": "guided, unnamed"
+      "addr": 1138,
+      "len": 34,
+      "name": "effect 1 parameters 1-17: 16-bit big-endian pairs in the manual's parameter order for the type (Appendix 'Effects Parameters')",
+      "evidence": "recall sweep 1-41 + 43 screen photos; e.g. Symphonic, Delay+Rev, Dist->Delay match exactly"
+    },
+    {
+      "addr": 1178,
+      "len": 1,
+      "name": "effect 1 MIX BAL",
+      "range": "0-100 %",
+      "evidence": "photo + sweep"
+    },
+    {
+      "addr": 1179,
+      "len": 1,
+      "name": "effect 1 type: 0 = Reverb Hall ... 40 = Multi Filter (= factory program number - 1)",
+      "evidence": "recall sweep 1-41"
     },
     {
       "addr": 1334,
@@ -223,5 +237,15 @@
     "F0 43 10 3E 07 40 aH aL b... F7 - bit format, bit3 set/clear, bits0-2 bit number",
     "F0 43 10 3E 07 00 aH aL hi lo F7 - byte format",
     "F0 43 10 3E 07 02 03 0E 18 F7 - function call: effect library 15 recalled to effect 1"
-  ]
+  ],
+  "effect_value_scaling": {
+    "time_ms": "raw / 10 (DELAY L 410.0 ms = 4100)",
+    "percent": "raw (DEPTH, DENSITY, DLY/REV, MIX BAL)",
+    "feedback_gain_percent": "raw - 99 (FB.GAIN +47 % = 146)",
+    "mod_freq_hz": "(raw + 1) * 0.05 (1.60 Hz = 31)",
+    "hi_ratio": "(raw + 1) / 10 (0.7 = 6)",
+    "shelf_eq_gain_db": "(raw - 24) / 2 (+8.5 dB = 41)",
+    "frequency_q_revtime": "lookup table, index 0 = lowest (LSH F 21.2 Hz, EQ F 100 Hz, EQ Q 10.0 = 0; LPF 3.15 kHz = 72; REV TIME 3.6 s = 33); full tables not yet derived",
+    "source": "photos in ~/aw2816/photos (not in git) compared with ~/aw2816/captures/fx-sweep.json"
+  }
 }

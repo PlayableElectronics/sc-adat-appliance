@@ -709,6 +709,14 @@ class Mixer:
         if int(fx) not in (1, 2): raise AWError('effect is 1 or 2')
         return 1122 + 64 * (int(fx) - 1)
 
+    def fx_bypass(self, fx, on=None):
+        """Effect bypass (byte 1182 + 64*(fx-1), 1 = ON; checked on the Effect Edit screen). A bypassed effect returns
+        its input dry on the return channel. The test song keeps effect 1 bypassed."""
+        if fx not in (1, 2): raise AWError('effect is 1 or 2')
+        a = 1182 + 64 * (fx - 1)
+        if on is not None: self.aw.write(a, [1 if on else 0], verify=True)
+        return bool(self.aw.read(a, 1)[0])
+
     def fx_load(self, fx, program):
         """Recall an effect library program (1-128; 1-41 are the factory types) into effect 1 or 2."""
         prog = effect_type(program) + 1 if not str(program).isdigit() else int(program)

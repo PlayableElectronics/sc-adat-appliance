@@ -295,6 +295,15 @@ class Dynamics(unittest.TestCase):
         self.assertEqual((d['key'], d['link'], d['ratio'], d['release']), ('LEFT POST', 'OFF', 2.0, 101))
         with self.assertRaises(AWError): m.dyn('in2', threshold=-60)
 
+    def test_fx_bypass(self):
+        fake, m = mixer()
+        fake.mem[1182] = 1
+        self.assertTrue(m.fx_bypass(1))
+        self.assertFalse(m.fx_bypass(1, False))
+        self.assertEqual(fake.mem[1182], 0)
+        self.assertTrue(m.fx_bypass(2, True))
+        self.assertEqual(fake.mem[1246], 1)
+
     def test_restore_recalls_dynamics_type(self):
         fake, m = mixer()
         snap = list(fake.mem); snap[922 + 8 * 2 + 1] = 2           # input 3 was DUCKING

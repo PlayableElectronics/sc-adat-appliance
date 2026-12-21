@@ -214,3 +214,11 @@ address map also decodes stored scenes.
   https://forum.rme-audio.de/viewtopic.php?id=18334
 - No published AW2816 parameter address map or third-party editor turned up
   in searches.
+
+### Effect parameter tables (camera sweep, 2026-12-21)
+
+A USB webcam aimed at the AW2816 display closes the loop: values are written over MIDI and read back off the screen.
+Every raw value of each table parameter was swept on the Symphonic and Reverb Hall pages. The resulting tables are in
+`address-map.json` under `effect_tables`: the shared 116-step frequency table, EQ Q, REV TIME, and gate HOLD/DECAY at
+48 kHz. The scaling rules, with each parameter's offset into the frequency table, are under `effect_value_scaling`.
+Two-byte effect parameters must be written in one Parameter Change message, and out-of-range writes are refused.

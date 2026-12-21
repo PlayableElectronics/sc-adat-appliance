@@ -33,7 +33,7 @@ already applied is skipped, and the moves go through from the first bar. run-aw.
 import hashlib, json, os, re, socket, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import awlib, awosc
+import awlib, awosc, awpanel
 from awlib import AW, AWError, Mixer, RawMidi, db_to_fader
 
 FACTORY = set(range(1, 9)) | set(range(21, 30)) | set(range(102, 110))
@@ -161,9 +161,18 @@ def apply_setup(mixer, spec, log=print):
 
 
 class Bridge:
-    def __init__(self, aw, bars=None, forever=False, verbose=True, log=print, surface=None):
+    def __init__(self, aw, bars=None, forever=False, verbose=True, log=print, surface=None, moves=None, journal=None):
         self.aw, self.m, self.log, self.verbose = aw, Mixer(aw), log, verbose
         self.surface = surface       # awsurface.Surface: REMOTE B moves go to the score's "AW Surface" port
+        self.moves = moves           # a file: every panel move, named and timed (awpanel.py)
+        self.applying = False
+        def panel_line(s):
+            self.log('panel: ' + s)
+            if self.moves: self.moves.write(s + '\n'); self.moves.flush()
+        self.journal = journal       # awpanel.Journal: the panel moves that /aw/undo can take back
+        self.state = None            # the AW's edit buffer as we know it: read at start and after a setup, then
+                                     # followed through the moves we forward and the panel moves the AW reports
+        self.panel = awpanel.PanelLog(panel_line, journal=journal)
         self.port_lock = threading.Lock()    # held by the setup (its reads) and by the remote reader (each poll)
         self.bars, self.forever = bars, forever
         self.lock = threading.Lock(); raw = aw.port.send
@@ -185,13 +194,20 @@ class Bridge:
         except ValueError as e:
             self.mode = 'drop'; self.log('setup failed: not JSON (%s)' % e); return
         if spec.get('bars'): self.bars = int(spec['bars'])
+        self.panel.names = {str(k): str(v) for k, v in spec.get('names', {}).items()}
         if h == self.applied:
             self.log('setup unchanged'); self.go_forward(); return
         self.mode = 'drop'; self.buffer = []
         self.log('setup: applying (moves of this play are dropped; play again)')
         try:
             with self.port_lock:
-                n = apply_setup(self.m, spec, self.log)  # moves are dropped meanwhile: only the setup uses the port
+                self.applying = True
+                try:
+                    n = apply_setup(self.m, spec, self.log)  # moves are dropped meanwhile: only the setup uses the port
+                finally:
+                    self.drain()                 # what the AW sent meanwhile is logged as 'during setup'
+                    self.load_state()
+                    self.applying = False
         except AWError as e:
             self.log('setup failed: %s' % e); return
         self.applied = h
@@ -200,28 +216,71 @@ class Bridge:
     def osc_loop(self, port):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', port))
         while True:
-            data, _ = s.recvfrom(65536)
+            data, _ = s.recvfrom(65536)          # _ = the sender (undo replies go back to it)
             try:
                 msgs = awosc.osc_decode(data)
             except (ValueError, IndexError):
                 continue
             for path, args in msgs:
+                if path == '/aw/undo':
+                    lines = self.undo(str(args[0]) if args else '1')
+                    for l in lines: self.log('undo: ' + l)
+                    s.sendto(awosc.osc_encode('/aw/undone', '\n'.join(lines)), _); continue
                 if path != '/dirt/play': continue
                 kv = dict(zip(args[0::2], args[1::2]))
                 if 'awsetup' in kv: self.on_setup(str(kv['awsetup']))
 
-    # --- REMOTE B surface (reader thread)
+    # --- what the AW reports (reader thread): REMOTE B to the surface, panel moves to the log
+    def position(self):
+        if self.applying: return 'during setup ' + time.strftime('%H:%M:%S')
+        if not self.started: return time.strftime('%H:%M:%S')
+        return 'bar %d beat %.2f' % (self.tick // 96 + 1, self.tick % 96 / 24 + 1)
+
+    def load_state(self):
+        """Read the whole edit buffer (call with port_lock held)."""
+        new = self.aw.snapshot()
+        if self.state is None: self.state = new; self.panel.state = new
+        else: self.state[:] = new
+
+    def track(self, data):
+        """Follow a message we sent to the AW in self.state."""
+        if self.state is None: return
+        for c in awlib.decode_tx(bytes(data), self.aw.ch) or []:
+            if c[0] in ('byte', 'bit'): awpanel.apply(self.state, c)
+
+    def undo(self, what='1'):
+        """Take back panel moves: '3' = the last three, 'play' = all of this play. Moves changed since are skipped."""
+        if self.journal is None or self.state is None: return ['no undo journal']
+        with self.port_lock:
+            self.drain(0.02); self.panel.flush(force=True)
+            def write(a, vals):
+                self.aw.write(a, vals, verify=True)
+                self.state[a:a + len(vals)] = vals
+            try:
+                return self.journal.undo(what, lambda a: self.state[a], write)
+            except (AWError, ValueError) as e:
+                return ['undo failed: %s' % e]
+
+    def drain(self, wait=0.05):
+        """Read what the AW sent and pass it on (call with port_lock held)."""
+        msgs = list(self.aw.events) + self.aw.port.recv(wait); self.aw.events.clear()
+        for msg in msgs:
+            changes = awlib.decode_tx(msg, self.aw.ch)
+            if changes is None:
+                self.panel.write('%-42s unknown message %s' % (self.position(), bytes(msg).hex(' '))); continue
+            if self.surface: changes = self.surface.feed(changes)
+            self.panel.feed([c for c in changes or [] if c[0] != 'remote'], self.position())
+
     def remote_loop(self):
         while True:
-            with self.port_lock:
-                msgs = list(self.aw.events) + self.aw.port.recv(0.02); self.aw.events.clear()
-            for msg in msgs: self.surface.feed(awlib.decode_tx(msg, self.aw.ch))
+            with self.port_lock: self.drain(0.02)
+            self.panel.flush()
             time.sleep(0.005)
 
     # --- moves (main thread)
     def go_forward(self):
         self.mode = 'forward'
-        for data in self.buffer: self.aw.port.send(data); self.forwarded += 1
+        for data in self.buffer: self.aw.port.send(data); self.track(data); self.forwarded += 1
         self.buffer = []
 
     def on_cc(self, ch, cc, v):
@@ -231,18 +290,23 @@ class Bridge:
         if data is None: self.refused += 1; return
         if self.mode == 'drop': return
         if self.mode == 'waiting': self.buffer.append(data); return
-        self.aw.port.send(data); self.forwarded += 1
+        self.aw.port.send(data); self.track(data); self.forwarded += 1
         if self.verbose: self.log('%-18s bar %d beat %.2f' % (what, self.tick // 96 + 1, self.tick % 96 / 24 + 1))
 
     def on_start(self):
         self.tick, self.started = 0, True
+        self.panel.flush(force=True)
+        if self.journal is not None: self.journal.play()
+        if self.moves: self.moves.write('--- play started %s\n' % time.strftime('%Y-%m-%d %H:%M:%S')); self.moves.flush()
         if time.monotonic() - self.setup_at > 1.0:       # no setup came with this start (yet)
             self.mode, self.since, self.buffer = 'waiting', time.monotonic(), []
         self.log('start')
 
     def run(self, osc_port=None):
+        if self.journal is not None:
+            with self.port_lock: self.load_state()
         if osc_port: threading.Thread(target=self.osc_loop, args=(osc_port,), daemon=True).start()
-        if self.surface: threading.Thread(target=self.remote_loop, daemon=True).start()
+        threading.Thread(target=self.remote_loop, daemon=True).start()
         p = subprocess.Popen(['aseqdump', '-p', 'Midi Through'], stdout=subprocess.PIPE, text=True)
         self.log('ready')
         for line in p.stdout:
@@ -256,6 +320,7 @@ class Bridge:
                 self.tick += 1
                 if self.mode == 'forward' and self.bars and not self.forever and self.tick > self.bars * 96: break
         p.terminate()
+        time.sleep(self.panel.rest); self.panel.flush(force=True)
         self.log('done, %d moves forwarded, %d refused' % (self.forwarded, self.refused))
 
 
@@ -274,6 +339,9 @@ def main(argv=None):
     a.add_argument('--forever', action='store_true', help='keep bridging across plays (live use)')
     a.add_argument('--quiet', action='store_true')
     a.add_argument('--no-surface', action='store_true', help='don\'t pass REMOTE B moves to the "AW Surface" port')
+    a.add_argument('--moves', default=os.path.join(os.environ.get('XDG_STATE_HOME', os.path.expanduser('~/.local/state')),
+                                                   'aw2816', 'moves.log'),
+                   help='append every panel move here, named and timed (default ~/.local/state/aw2816/moves.log)')
     o = a.parse_args(argv)
     lk = threading.Lock()
     def log(s):
@@ -286,7 +354,11 @@ def main(argv=None):
             log('REMOTE B faders/ON keys -> ALSA port "AW Surface" (midin(\'AW Surface\') in the score)')
         except OSError as e:
             log('no surface port: %s' % e)
-    Bridge(AW(RawMidi()), bars=o.bars, forever=o.forever, verbose=not o.quiet, log=log, surface=surface).run(o.osc_port)
+    os.makedirs(os.path.dirname(os.path.abspath(o.moves)), exist_ok=True)
+    with open(o.moves, 'a') as moves:
+        log('panel moves -> %s, undo: ./lab aw undo' % o.moves)
+        Bridge(AW(RawMidi()), bars=o.bars, forever=o.forever, verbose=not o.quiet, log=log, surface=surface,
+               moves=moves, journal=awpanel.Journal(awpanel.JOURNAL)).run(o.osc_port)
 
 
 if __name__ == '__main__':

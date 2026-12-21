@@ -440,6 +440,104 @@ class Eq(unittest.TestCase):
         with self.assertRaises(AWError): m.eq('in3', 'lmid', type='HPF')
 
 
+class PanelLogTests(unittest.TestCase):
+    def test_describe(self):
+        import awpanel
+        d = lambda h, names=None: [awpanel.describe(c, names)[:2] for c in awlib.decode_tx(bytes.fromhex(h))]
+        names = {'in3': 'clap', 'in1': 'kick'}
+        self.assertEqual(d('b0 03 65', names), [('in3 (clap) fader', '0.0 dB')])            # CC 3 = input 3 fader
+        self.assertEqual(d('b0 29 00', names), [('in1 (kick) ON', 'off')])
+        self.assertEqual(d('b0 44 00'), [('in5 pan', 'L16')])
+        self.assertEqual(d('b0 17 7f')[0][0], 'st fader')
+        a = 74 + 6 * 2 + 5                                                                  # in3 AUX6 send
+        self.assertEqual(awpanel.describe(('byte', a, 0), names)[:2], ('in3 (clap) AUX6 send', 'off'))
+        self.assertEqual(awpanel.describe(('byte', a, 101), names)[:2], ('in3 (clap) AUX6 send', '0.0 dB'))
+        self.assertEqual(awpanel.describe(('byte', 484 + 16 + 6, 252))[:2], ('in2 EQ lmid gain', '-2.0 dB'))
+        self.assertEqual(awpanel.describe(('byte', 922 + 8 + 2, 240))[:2], ('in2 dyn threshold', '-16 dB'))
+        self.assertEqual(awpanel.describe(('bit', 917, 3, 1))[:2], ('in4 dynamics', 'on'))
+        self.assertEqual(awpanel.describe(('bit', 298 + 2, 5, 0))[:2], ('in3 AUX6 send', 'off'))
+        self.assertEqual(awpanel.describe(('byte', 1182, 1))[:2], ('fx1 bypass', 'on'))
+
+    def test_bursts_merge(self):
+        import awpanel
+        now = [0.0]; lines = []
+        log = awpanel.PanelLog(lines.append, {'in3': 'clap'}, clock=lambda: now[0])
+        a = 74 + 6 * 2 + 5
+        for i, raw in enumerate([90, 80, 70, 60]):
+            log.feed([('byte', a, raw)], 'bar 37 beat %.2f' % (2.5 + i * .25)); now[0] += .05; log.flush()
+        self.assertEqual(lines, [])                                   # still moving
+        now[0] += .5; log.flush()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('bar 37 beat 2.50 .. bar 37 beat 3.25', lines[0])
+        self.assertIn('in3 (clap) AUX6 send', lines[0]); self.assertIn('-> ', lines[0])
+        lines.clear()
+        log.state = [0] * awlib.EDIT_SIZE; log.state[263] = 0xFF
+        for v in (0, 0, 1):                                           # two presses; the CC and bit report of one press
+            log.feed([('bit', 263, 2, v)], 'bar 40 beat %d' % (1 + v))
+        self.assertEqual([l.split()[-1] for l in lines], ['off', 'on'])
+
+    def test_bridge_logs_panel_moves(self):
+        import awbridge, io
+        fake, m = mixer()
+        out = io.StringIO(); logged = []
+        b = awbridge.Bridge(m.aw, verbose=False, log=logged.append, moves=out)
+        b.panel.names = {'in3': 'clap'}
+        b.started, b.tick = True, 96 * 36 + 36                          # bar 37 beat 2.50
+        fake.out.append(bytes.fromhex('b0 03 40'))                       # in3 fader moved on the panel
+        with b.port_lock: b.drain(0)
+        b.panel.flush(force=True)
+        self.assertIn('bar 37 beat 2.50', out.getvalue()); self.assertIn('in3 (clap) fader', out.getvalue())
+        self.assertTrue(logged and logged[0].startswith('panel: '))
+
+
+class UndoTests(unittest.TestCase):
+    def setUp(self):
+        import awbridge, awpanel, tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = self.tmp.name + '/undo.jsonl'
+        self.fake, self.m = mixer()
+        self.b = awbridge.Bridge(self.m.aw, verbose=False, log=lambda s: None, journal=awpanel.Journal(self.path))
+        with self.b.port_lock: self.b.load_state()
+        self.b.panel.names = {'in3': 'clap'}
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def panel(self, addr, values, msg):
+        """A move on the panel: the AW's memory changes and it reports msg."""
+        for v in values:
+            self.fake.mem[addr] = v
+            self.fake.out.append(bytes.fromhex(msg % v) if isinstance(msg, str) else msg(v))
+            with self.b.port_lock: self.b.drain(0)
+        self.b.panel.flush(force=True)
+
+    def test_undo_a_fader_sweep_and_a_send(self):
+        a6 = 74 + 6 * 2 + 5
+        self.fake.mem[a6] = 80; self.fake.mem[35] = 101
+        with self.b.port_lock: self.b.load_state()
+        self.panel(35, [90, 70, 40], 'b0 03 %02x')                            # in3 fader pulled down
+        byte = lambda v: bytes([0xF0, 0x43, 0x10, 0x3E, 0x07, 0x00, a6 >> 7, a6 & 0x7F, v >> 4, v & 15, 0xF7])
+        self.panel(a6, [60, 0], byte)                                           # AUX6 send to off
+        E = self.b.journal.entries
+        self.assertEqual([e['control'] for e in E], ['in3 (clap) fader', 'in3 (clap) AUX6 send'])
+        self.assertIn('0.0 dB -> ', E[0]['line'])                              # the true value before the sweep
+        self.assertTrue(self.b.undo('1')[0].startswith('undone: '))
+        self.assertEqual(self.fake.mem[a6], 80); self.assertEqual(self.fake.mem[35], 40)
+        self.b.undo('1'); self.assertEqual(self.fake.mem[35], 101)
+        self.assertEqual(self.b.undo('1'), ['nothing to undo'])
+
+    def test_undo_skips_a_changed_control_and_play_scope(self):
+        self.panel(36, [50], 'b0 04 %02x')                                     # in4 fader, before the play
+        self.b.on_start()
+        self.panel(35, [30], 'b0 03 %02x'); self.panel(37, [20], 'b0 05 %02x')
+        self.fake.mem[37] = 99; self.b.track(bytes.fromhex('b0 05 63'))      # the score moved in5 since
+        out = self.b.undo('play')
+        self.assertTrue(out[0].startswith('skipped') and out[1].startswith('undone'))
+        self.assertEqual((self.fake.mem[35], self.fake.mem[37], self.fake.mem[36]), (self.b.state[35], 99, 50))
+        import awpanel
+        j = awpanel.Journal(self.path)                                        # read back from the file
+        self.assertEqual([e['control'] for e in j.pending('5')], ['in5 fader', 'in4 fader'])
+
+
 class BridgeTests(unittest.TestCase):
     SPEC = {'bars': 4, 'inputs': {'1': {'src': 'SLOT1', 'pan': -5, 'sends': {'5': {'post': True}}}},
             'masters': {'aux5': 0}, 'fx': {'1': {'load': 'Stereo Delay', 'params': {'delay l': 391.3}, 'mix': 100}},

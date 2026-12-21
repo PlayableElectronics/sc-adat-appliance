@@ -80,6 +80,7 @@ The near-term items are:
 | 2026-12-21 | AW2816 measured address map (camera + MIDI); control library, `./lab aw` CLI and OSC bridge |
 | 2026-12-21 | AW2816 driven from a Rustel score: `awbridge.py` (CC moves within ~2 ms of the audio, checked setup over OSC) |
 | 2026-12-21 | AW2816 map finished (bus masters, monitor ON, compander, effect details by camera); panel moves come back over OSC (CC, bit and byte formats decoded) |
+| 2026-12-21 | Panel move log and undo: awbridge.py logs every AW panel move, named and timed by bar; `./lab aw undo [N\|play]` takes moves back |
 | 2026-12-21 | Group bus processing from the score: EQ and dynamics per AW strip through `awSetup` (stereo pairs share a dynamics type) |
 | 2026-12-21 | `./lab rec`: segmented session recorder on the host JACK (Rustel + AW) |
 | 2026-12-21 | Decision: Rustel is the center of operations; the SC group mixer stays unwired |

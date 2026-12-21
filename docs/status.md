@@ -30,8 +30,10 @@ same commit as the work that changes it. Details live in the linked documents.
   [2026-12-21](decisions/2026-12-21-rustel-center-of-operations.md)): scores
   are the live authority and drive the AW2816, which mixes. It runs on Debian
   against the host JACK and is played through the AW at the desk. The SC group
-  mixer stays unwired; group bus processing, quad output and a managed recorder
-  are planned on Rustel + AW. Whether the Buildroot image carries Rustel is open.
+  mixer stays unwired; group bus processing and quad output are planned on
+  Rustel + AW. Long sessions record with `./lab rec`
+  ([session-recorder.md](audio/session-recorder.md), tested on the host JACK).
+  Whether the Buildroot image carries Rustel is open.
 - **Native Rust live processor** is an offline foundation, not yet integrated
   into a live path. See [live-processor](../live-processor/README.md).
 - **AW2816 control** (`./lab aw`, OSC bridge on 9216) works against the real
@@ -77,6 +79,7 @@ The near-term items are:
 | 2026-12-21 | AW2816 measured address map (camera + MIDI); control library, `./lab aw` CLI and OSC bridge |
 | 2026-12-21 | AW2816 driven from a Rustel score: `awbridge.py` (CC moves within ~2 ms of the audio, checked setup over OSC) |
 | 2026-12-21 | AW2816 map finished (bus masters, monitor ON, compander, effect details by camera); panel moves come back over OSC (CC, bit and byte formats decoded) |
+| 2026-12-21 | `./lab rec`: segmented session recorder on the host JACK (Rustel + AW) |
 | 2026-12-21 | Decision: Rustel is the center of operations; the SC group mixer stays unwired |
 | 2026-12-21 | AW2816 REMOTE B as a control surface: faders/ON keys drive the appliance mixer groups or a Rustel score (`awsurface.py`, ALSA port "AW Surface") |
 | 2026-12-14 | Portable performance ecosystem direction; PicoCalc sclang terminal plan |

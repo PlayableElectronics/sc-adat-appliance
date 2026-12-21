@@ -46,6 +46,7 @@ folder. When documents disagree, see [Which document wins](#which-document-wins)
 - [mixer.md](audio/mixer.md): authoritative sources and stereo/quad group mixers
 - [stereo-performance-recording.md](audio/stereo-performance-recording.md): stereo performance, recording and open acceptance tests
 - [rustel-jack.md](audio/rustel-jack.md): Rustel native JACK backend and Csound fix
+- [session-recorder.md](audio/session-recorder.md): `./lab rec`, long segmented recordings on the host JACK
 - [../live-processor/README.md](../live-processor/README.md): native Rust 8-in/2-out live processor
 - [../live-processor/aw2816/README.md](../live-processor/aw2816/README.md): Yamaha AW2816 MIDI foundation
 - [../aw2816/README.md](../aw2816/README.md): AW2816 control library, `./lab aw` CLI and OSC bridge (tested on hardware)

@@ -1,0 +1,31 @@
+#!/bin/sh
+# ./lab rec ... : long recording sessions on the host JACK (recorder/sessionrec.py, docs/audio/session-recorder.md).
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/sessionrec
+case "${1:-}" in
+  ""|-h|--help)
+    cat <<'EOF'
+Usage: ./lab rec start [--name NAME] [--ports all|aw|stems|client:port,...] [--segment SECONDS] [--dir DIR] [--fg]
+                                   record until stopped (background; --fg stays in the foreground, Ctrl-C stops)
+       ./lab rec stop              end the files, repair their headers, write session.json
+       ./lab rec status            the last session
+       ./lab rec test              offline tests
+Ports: all = Rustel's 8 outputs + the AW mix (capture 1-2), aw, stems. Default folder ~/recordings ($SESSIONREC_DIR).
+EOF
+    ;;
+  start)
+    shift
+    jack_lsp >/dev/null 2>&1 || { echo "JACK is not running (scripts/rustel-jack-start starts it)" >&2; exit 1; }
+    fg=0; for a in "$@"; do [ "$a" = --fg ] && fg=1; done
+    if [ $fg = 1 ]; then exec python3 "$ROOT/recorder/sessionrec.py" start "$@"; fi
+    mkdir -p "$STATE"
+    nohup python3 "$ROOT/recorder/sessionrec.py" start "$@" > "$STATE/sessionrec.log" 2>&1 < /dev/null &
+    for i in $(seq 1 30); do grep -q 'segment 1 started\|not enough disk\|already recording' "$STATE/sessionrec.log" 2>/dev/null && break; sleep .2; done
+    cat "$STATE/sessionrec.log"
+    ;;
+  stop) exec python3 "$ROOT/recorder/sessionrec.py" stop ;;
+  status) exec python3 "$ROOT/recorder/sessionrec.py" status ;;
+  test) python3 -m py_compile "$ROOT/recorder/sessionrec.py"; cd "$ROOT/recorder" && python3 -m unittest -v test_sessionrec ;;
+  *) echo "unknown: ./lab rec $1 (./lab rec --help)" >&2; exit 2 ;;
+esac

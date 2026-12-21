@@ -146,12 +146,17 @@ real units. Paired channels report both sides. Anything not decoded arrives as `
 
 The AW's REMOTE B layer turns faders 1-8 into a controller without touching its own mix: they send CC 7 on MIDI
 channels 9-16, apart from the AW's own CCs on channel 1. Switch it on once at the panel: REMOTE, F2 (Remote B),
-then the REMOTE B button at the right from DISABLE to ENABLE. The ON keys of REMOTE B send nothing until they're
-programmed (LEARN on the same page). `awsurface.py` passes the moves on:
+then the REMOTE B button at the right from DISABLE to ENABLE. The ON keys were programmed with LEARN (2026-12-21) to
+send CC 80 on the strip's channel. LEARN stores the value byte as received (127), so every press sends the same
+message and the software toggles: before the first press a key is off. The ON row is set to LATCH, so the key's
+light shows the state (the AW doesn't light it from incoming MIDI). The AW keeps lights on between sessions and the
+software starts with every key off: turn the lights off before starting a bridge. To program a key again: SEL N, cursor on
+the ON row's LEARN, ENTER, send the message, ENTER (a key-remote ENTER stops LEARN without being learned; the
+ENTER that starts it is, until the next message replaces it). `awsurface.py` passes the moves on:
 
 - **No score playing:** `./lab aw osc --mixer 127.0.0.1:57120` drives the appliance mixer. Fader N sets
   `groupLevel{N-1}` on the AW's fader curve (the 0 dB mark = 1.0, the top = +6 dB = 2.0, the mixer's maximum); ON N
-  sets `group{N-1}Mute`.
+  toggles `group{N-1}Mute` (the first press mutes).
 - **During a score:** `awbridge.py` publishes the ALSA port "AW Surface" (`alsaseq.py`, libasound through ctypes).
   Fader N is CC N and ON N is CC 10+N, on channel 1. A Rustel score reads them with `midin('AW Surface')`; the lab
   prelude has `awFader(n)`, `awOn(n)`, and `awSteps()`/`awNotes()` for an 8-step sequence where fader N sets step N

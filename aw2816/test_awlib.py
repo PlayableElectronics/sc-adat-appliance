@@ -344,11 +344,12 @@ class SurfaceTests(unittest.TestCase):
     def test_mixer_and_score(self):
         self.s.feed(awlib.decode_tx(bytes.fromhex('b8 07 65')))           # fader 1 at 0 dB
         self.assertEqual(self.got(), ('/mixer/set', ['groupLevel0', 1.0]))
-        self.s.feed(awlib.decode_tx(bytes.fromhex('bf 50 00')))           # strip 8 ON off
-        path, (key, v) = self.got(); self.assertEqual((path, key, v), ('/mixer/set', 'group7Mute', 1.0))
-        self.s.feed(awlib.decode_tx(bytes.fromhex('bf 50 7f')))
-        self.assertEqual(self.got()[1], ['group7Mute', 0.0])
-        self.assertEqual(self.seq.sent, ['b0 01 65', 'b0 12 00', 'b0 12 7f'])
+        press8 = bytes.fromhex('bf 50 7f')                                # ON 8 as programmed with LEARN
+        self.s.feed(awlib.decode_tx(press8))                              # first press: mute, score on
+        self.assertEqual(self.got(), ('/mixer/set', ['group7Mute', 1.0]))
+        self.s.feed(awlib.decode_tx(press8))                              # second press: back
+        self.assertEqual(self.got(), ('/mixer/set', ['group7Mute', 0.0]))
+        self.assertEqual(self.seq.sent, ['b0 01 65', 'b0 12 7f', 'b0 12 00'])
 
     def test_osc_bridge_passes_remote_moves(self):
         b = awosc.Bridge(Mixer(AW(FakeAW(), pace=0, timeout=0.05)), self.rx, surface=self.s)

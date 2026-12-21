@@ -358,7 +358,8 @@ TX_CC_ON = {41 + _i: _i for _i in range(8)}          # input ON: bit at 263, cc 
 def decode_tx(msg, ch=0):
     """One message the AW sent -> [('byte', addr, value) | ('bit', addr, bit, 0/1) | ('remote', strip, kind, value)],
     or None if unknown. Remote: the REMOTE B layer sends on MIDI channels 9-16, one per strip; CC 7 is the fader
-    (kind 'fader', 0-127), anything else is the strip's ON key (kind 'on', 0/1; a note-on counts as a press = 1)."""
+    (kind 'fader', 0-127), anything else is the strip's ON key (kind 'on'; each message is a press, programmed
+    as CC 80 = 127, see awsurface.py; value is 1 for 127 or a note-on, 0 for a CC value below 64)."""
     if len(msg) == 3 and 0x88 <= msg[0] <= 0x9F or len(msg) == 3 and 0xB8 <= msg[0] <= 0xBF:
         if msg[0] & 0x0F >= 8:
             strip = (msg[0] & 0x0F) - 7

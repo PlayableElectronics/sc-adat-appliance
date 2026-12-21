@@ -1,0 +1,107 @@
+--- a/crates/cli/src/live.rs
++++ b/crates/cli/src/live.rs
+@@ -435,6 +435,14 @@
+             let changed = session.set_lane_solo(lane);
+             (true, changed, false, None)
+         }
++        // The play loop routes orbits itself, before it gets here: the
++        // device is not in reach.
++        UiDiscreteControlKind::OrbitOutput { .. } => (
++            false,
++            false,
++            false,
++            Some("orbit_output needs a playing device".into()),
++        ),
+         UiDiscreteControlKind::LaneMute { lane, muted } => {
+             if session.set_lane_mute(lane, muted) {
+                 (true, true, false, None)
+@@ -1662,6 +1670,17 @@
+     .map_err(runtime_device_error)?;
+     sync_live_polyphony(session, &device);
+     session.attach_instruments(&device);
++    // `RUSTEL_ORBIT_OUTPUTS=1:1,2:2` sends orbit 1 to the second stereo pair
++    // and orbit 2 to the third, from the first note on.
++    if let Ok(spec) = std::env::var("RUSTEL_ORBIT_OUTPUTS") {
++        for (orbit, pair) in spec.split(',').filter_map(|entry| entry.trim().split_once(':')) {
++            if let (Ok(orbit), Ok(pair)) = (orbit.parse::<usize>(), pair.parse::<u8>())
++                && orbit < rustel_audio::MAX_ORBITS
++            {
++                device.set_orbit_output(orbit, pair);
++            }
++        }
++    }
+     // What opened, once: the host, the device, the buffer's real cost.
+     output.event(
+         LiveDetail::Essential,
+@@ -2242,6 +2261,25 @@
+                 }
+             }
+             for command in controls.drain_commands() {
++                if let UiDiscreteControlKind::OrbitOutput { orbit, pair } = command.kind {
++                    let accepted = orbit < rustel_audio::MAX_ORBITS;
++                    if accepted {
++                        device.set_orbit_output(orbit, pair);
++                    }
++                    if let Some(request) = command.request
++                        && let Some(sink) = ui_sink.as_ref()
++                    {
++                        let _ = sink.try_send_control_ack(
++                            rustel_runtime::ui_events::UiControlAckEnvelope::new(
++                                request,
++                                accepted,
++                                session.generation(),
++                                (!accepted).then(|| "no such orbit".into()),
++                            ),
++                        );
++                    }
++                    continue;
++                }
+                 if matches!(
+                     command.kind,
+                     UiDiscreteControlKind::Audition(_) | UiDiscreteControlKind::AuditionStop
+--- a/crates/cli/src/main.rs
++++ b/crates/cli/src/main.rs
+@@ -3727,6 +3727,13 @@
+         #[serde(default)]
+         request: Option<String>,
+     },
++    /// Send an orbit to a stereo pair of the output (0 is the main pair).
++    OrbitOutput {
++        orbit: usize,
++        pair: u8,
++        #[serde(default)]
++        request: Option<String>,
++    },
+     LaneMute {
+         lane: u32,
+         muted: bool,
+@@ -3788,6 +3795,7 @@
+ enum UiDiscreteControlKind {
+     LaneSolo { lane: Option<u32> },
+     LaneMute { lane: u32, muted: bool },
++    OrbitOutput { orbit: usize, pair: u8 },
+     LaneTranspose { lane: u32, semitones: i16 },
+     Tempo { cps: Option<f64>, bpm: Option<f64> },
+     Transport { action: UiTransportAction },
+@@ -3901,6 +3909,21 @@
+                     request,
+                 };
+                 command
++                    .wire_valid()
++                    .then_some(ParsedUiControl::Discrete(command))
++            }
++            UiControlBody::OrbitOutput {
++                orbit,
++                pair,
++                request,
++            } => {
++                let command = UiDiscreteControl {
++                    kind: UiDiscreteControlKind::OrbitOutput { orbit, pair },
++                    generation: None,
++                    source_revision: None,
++                    request,
++                };
++                command
+                     .wire_valid()
+                     .then_some(ParsedUiControl::Discrete(command))
+             }

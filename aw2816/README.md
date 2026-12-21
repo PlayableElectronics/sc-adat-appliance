@@ -92,6 +92,23 @@ back as `/aw/error path message`.
 When a burst arrives, only the newest value per control is written. Measured on the AW2816: a query takes
 about 8 ms, a verified write about 40 ms, and a burst of 51 fader moves became 2 writes.
 
+## Scores drive the mixer (`awbridge.py`)
+
+A Rustel score can drive the AW itself. Moves are MIDI CCs sent to "Midi Through", timed with Rustel's audio: a CC
+reaches the AW within about 2 ms of the sound it belongs to (measured with a click and a 10 ms send window).
+The setup travels as one OSC message at the start of the score.
+`awbridge.py` holds the AW's MIDI port and passes on what is safe. It knows no song. The protocol is in its
+docstring:
+- **Channel 1** passes through the factory CTL table: faders, masters, AUX 5 sends.
+- **Channel 16** carries AUX 6 sends, effect feedback, pan, and faders and sends in dB.
+- **Everything else is refused**, including the all-notes-off Rustel sends on all 16 channels when it stops.
+
+A new setup is applied with every write checked, and that play's moves are dropped. A setup the bridge has already
+applied is skipped. The runner therefore plays the score twice: once for the setup, then the take.
+The Rustel build needs the `osc` feature for the setup message (`--features device-audio,jack-backend,midi,studio,osc`).
+The score helpers (`awSetup`, `fader`, `throws`, `feedback`, `pan`) live with the music, in the prelude of the scores that
+use them.
+
 ## Safety
 
 - Every setter reads the value back. The AW2816 silently refuses out-of-range values, so a refused write

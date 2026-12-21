@@ -31,7 +31,8 @@ same commit as the work that changes it. Details live in the linked documents.
   into a live path. See [live-processor](../live-processor/README.md).
 - **AW2816 control** (`./lab aw`, OSC bridge on 9216) works against the real
   mixer, tested on an empty test song. It is not yet wired to the appliance
-  mixer or to sclang. Panel-move feedback is tested offline only. See
+  mixer or to sclang. A Rustel score drives it through `aw2816/awbridge.py`,
+  tested on the AW. Panel-move feedback is tested offline only. See
   [aw2816/README.md](../aw2816/README.md).
 - **Dyaxis**: the U17 application candidate failed with `Checksum Failed`
   twice. No further candidate is authorized. The next step is the powered-off
@@ -67,6 +68,7 @@ The near-term items are:
 | Date | Work |
 |---|---|
 | 2026-12-21 | AW2816 measured address map (camera + MIDI); control library, `./lab aw` CLI and OSC bridge |
+| 2026-12-21 | AW2816 driven from a Rustel score: `awbridge.py` (CC moves within ~2 ms of the audio, checked setup over OSC) |
 | 2026-12-14 | Portable performance ecosystem direction; PicoCalc sclang terminal plan |
 | 2026-12-10 | Knowledge base restructure; studio hardware inventory |
 | 2026-12-01 | Rustel native JACK backend, eight outputs, Csound segfault fix |

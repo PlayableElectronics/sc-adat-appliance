@@ -212,24 +212,96 @@
    "evidence": "recall sweep 1-41"
   },
   {
+   "addr": 1186,
+   "len": 16,
+   "name": "effect 2 program name (effect 2 = effect 1 block + 64)",
+   "evidence": "recall to effect 2 (function call 03 prog 19), diff"
+  },
+  {
+   "addr": 1202,
+   "len": 34,
+   "name": "effect 2 parameters 1-17, 16-bit pairs (same as effect 1)",
+   "evidence": "diff + restore"
+  },
+  {
+   "addr": 1242,
+   "len": 1,
+   "name": "effect 2 MIX BAL",
+   "evidence": "diff"
+  },
+  {
+   "addr": 1243,
+   "len": 1,
+   "name": "effect 2 type (type 18 = HQ.Pitch, effect 2 only; recalling it to effect 1 is ignored)",
+   "evidence": "diff; user: HQ.Pitch only works on AUX6"
+  },
+  {
+   "addr": 1250,
+   "len": 26,
+   "name": "fader group per channel (26 order), one-hot bit0-3 = A-D, 0 = none",
+   "evidence": "write + VIEW page photo"
+  },
+  {
+   "addr": 1277,
+   "len": 26,
+   "name": "mute group per channel (26 order), one-hot bit0-3 = E-H, 0 = none",
+   "evidence": "write + VIEW page photo"
+  },
+  {
+   "addr": 1307,
+   "len": 27,
+   "name": "scene fade time per channel (26 order, then ST OUT at 1333), 0.1 s units, 0-250",
+   "evidence": "write + SCENE Fade Time photo"
+  },
+  {
    "addr": 1334,
    "len": 8,
    "name": "input channel n source: 16-23 = AD 1-8, 24-31 = SLOT 1-8",
    "evidence": "guided + read: AD n = 15+n (inputs 2-8 = 17-23), SLOT 1 = 24"
   },
   {
+   "addr": 1342,
+   "len": 2,
+   "name": "return 1/2 source (36 = EFF1 L/R, 38 = EFF2 L/R)",
+   "evidence": "Patch IN photo"
+  },
+  {
+   "addr": 1344,
+   "len": 2,
+   "name": "effect 1/2 input (output-code table, 34 = AUX5, 35 = AUX6)",
+   "evidence": "Patch IN photo"
+  },
+  {
    "addr": 1346,
    "len": 16,
-   "name": "recorder input n source (BUS/DIR)",
+   "name": "recorder track input 1-16 source (output-code table: DIR/BUS)",
    "range": "seen 46-60",
    "evidence": "guided (recorder input 1)"
   },
   {
+   "addr": 1362,
+   "len": 4,
+   "name": "OMNI OUT 1-4 source (output-code table)",
+   "evidence": "Patch OUT photo: ST L, ST R, AUX3, AUX4 = 42,43,64,65"
+  },
+  {
    "addr": 1366,
    "len": 8,
-   "name": "slot (ADAT) output n source: 0 = RDR 1 (factory 0..7 = RDR 1-8, recorder track direct outs), 46 = BUS 1",
+   "name": "slot (ADAT) output n source (output-code table)",
    "range": "seen 0-85",
    "evidence": "guided + read + AW2816 Option page label; audio round trip RME->AW in 1->BUS 1->slot out 1->RME in 1 verified 2026-12-21"
+  },
+  {
+   "addr": 1374,
+   "len": 2,
+   "name": "D.ST OUT / ST OUT assign (42 = ST L/R)",
+   "evidence": "Patch OUT photo, values only"
+  },
+  {
+   "addr": 1376,
+   "len": 54,
+   "name": "UNKNOWN: 27 pairs, default [2,16]; first byte accepts 0-3, second refuses 5; nothing visible on VIEW",
+   "evidence": "probe"
   }
  ],
  "messages_seen_from_aw2816": [
@@ -882,5 +954,40 @@
    40900,
    42300
   ]
+ },
+ "output_codes": {
+  "0-15": "RDR 1-16",
+  "34-35": "AUX 5-6",
+  "36/38": "EFF1 L/R, EFF2 L/R (return sources)",
+  "42-43": "ST L/R",
+  "44-45": "insert send ST L/R",
+  "46-53": "BUS 1-8",
+  "54-61": "DIR 1-8",
+  "62-65": "AUX 1-4",
+  "68-75": "insert send input 1-8",
+  "76-79": "insert send RTN1 L/R, RTN2 L/R",
+  "80-95": "insert send monitor 1-16",
+  "other": "refused",
+  "evidence": "slot out 2 swept 0-255 with camera"
+ },
+ "setup_memory": {
+  "access": "bulk request F0 43 2n 7E 'LM  8C36' 'S ' F7 -> 256 bytes (nibbles). Writes: parameter type 0x01 exists (rx only) but is NOT used: the same memory holds the MIDI port/RX settings. Mapped by toggling on-screen buttons with key remote (cursor + ENTER) and diffing dumps.",
+  "bytes": {
+   "12 bit0": "UTILITY Prefer.2 METER FINE",
+   "77": "oscillator waveform (0 = SINE 100 Hz, 1 = SINE 1 kHz, ...)",
+   "78": "oscillator level (60 shown as -36 dB; likely raw - 96, unconfirmed)",
+   "79": "oscillator bus assign, bit0 = BUS 1 (BUS 1-8 presumably bits 0-7)",
+   "112 bit1": "Prefer.1 RECALL CONFIRMATION",
+   "112 bit2": "Prefer.1 STORE CONFIRMATION",
+   "112 bit4": "Prefer.1 OPTION IN SYNC CAUTION",
+   "112 bit5": "Prefer.1 DIGITAL ST IN SYNC CAUTION",
+   "113 bit2 / 115 bit3": "Prefer.1 DIRECT OUT position: PRE FADER sets 113 bit2, PRE EQ sets 115 bit3, POST FADER neither",
+   "127": "likely NUDGE TIME ms (only value 100 in dump; not changeable by keys)",
+   "128 bit0": "Prefer.2 NUDGE PLAY MODE",
+   "129 bit4": "Prefer.1 AUTO SCENE NAME DISPLAY",
+   "129 bit6": "Prefer.2 DIGITAL OUT COPYRIGHT",
+   "240-255": "name 'AW2816'"
+  },
+  "not_in_setup": "CD/DAT DIGITAL REC, virtual-track selection (song data; reachable by keys only)"
  }
 }

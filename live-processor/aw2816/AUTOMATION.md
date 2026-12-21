@@ -222,3 +222,11 @@ Every raw value of each table parameter was swept on the Symphonic and Reverb Ha
 `address-map.json` under `effect_tables`: the shared 116-step frequency table, EQ Q, REV TIME, and gate HOLD/DECAY at
 48 kHz. The scaling rules, with each parameter's offset into the frequency table, are under `effect_value_scaling`.
 Two-byte effect parameters must be written in one Parameter Change message, and out-of-range writes are refused.
+
+### Effect 2, patching, groups, fade times, setup memory (2026-12-21)
+
+- **Effect 2** is laid out like effect 1, shifted by 64 bytes: name 1186, parameters 1202, MIX BAL 1242, type 1243. Recall it with function call `03 prog 19`. HQ.Pitch (type 18) loads only into effect 2.
+- **Output codes:** one shared table (`output_codes` in the map) for slot outs, OMNI OUT 1–4 (1362), recorder track inputs (1346) and effect inputs (1344). Mapped by sweeping slot out 2 with the camera.
+- **Groups and fades:** fader groups (1250) and mute groups (1277) are one byte per channel, one-hot. Scene fade times sit at 1307–1333, in 0.1 s units.
+- **Setup memory** ('S' bulk, 256 bytes) holds the preferences and the oscillator. It is mapped by toggling buttons through the key remote and diffing dumps. I don't write it directly, because the same memory holds the MIDI settings. Number fields such as pre/post-roll, rollback and grid need the data wheel, which has no key-remote code.
+- **Song data:** virtual-track selection lives in neither memory, but cursor + ENTER through the key remote changes it reliably.

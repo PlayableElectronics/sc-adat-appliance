@@ -26,16 +26,20 @@ same commit as the work that changes it. Details live in the linked documents.
 - **Stereo recording and group processing** are software-complete. Every
   physical acceptance item is still open. See
   [stereo-performance-recording.md](audio/stereo-performance-recording.md#physical-acceptance-tests-still-required).
-- **Rustel**: needs a physical listening test on the RME outputs.
+- **Rustel** is the center of operations (decision
+  [2026-12-21](decisions/2026-12-21-rustel-center-of-operations.md)): scores
+  are the live authority and drive the AW2816, which mixes. It runs on Debian
+  against the host JACK and is played through the AW at the desk. The SC group
+  mixer stays unwired; group bus processing, quad output and a managed recorder
+  are planned on Rustel + AW. Whether the Buildroot image carries Rustel is open.
 - **Native Rust live processor** is an offline foundation, not yet integrated
   into a live path. See [live-processor](../live-processor/README.md).
 - **AW2816 control** (`./lab aw`, OSC bridge on 9216) works against the real
   mixer, tested on an empty test song. A Rustel score drives it through
   `aw2816/awbridge.py`, tested on the AW. Panel moves come back over OSC, tested
   at the desk. Its REMOTE B faders drive the appliance mixer's groups over OSC
-  (tested against `mixerctl --no-node`, not yet with sound: the mixer's container
-  and Rustel each want their own JACK on the RME) or a score. Not wired to
-  sclang. See
+  (tested against `mixerctl --no-node` only; the SC mixer is not on the live
+  path) or a running score (tested at the desk). See
   [aw2816/README.md](../aw2816/README.md).
 - **Dyaxis**: the U17 application candidate failed with `Checksum Failed`
   twice. No further candidate is authorized. The next step is the powered-off
@@ -73,6 +77,7 @@ The near-term items are:
 | 2026-12-21 | AW2816 measured address map (camera + MIDI); control library, `./lab aw` CLI and OSC bridge |
 | 2026-12-21 | AW2816 driven from a Rustel score: `awbridge.py` (CC moves within ~2 ms of the audio, checked setup over OSC) |
 | 2026-12-21 | AW2816 map finished (bus masters, monitor ON, compander, effect details by camera); panel moves come back over OSC (CC, bit and byte formats decoded) |
+| 2026-12-21 | Decision: Rustel is the center of operations; the SC group mixer stays unwired |
 | 2026-12-21 | AW2816 REMOTE B as a control surface: faders/ON keys drive the appliance mixer groups or a Rustel score (`awsurface.py`, ALSA port "AW Surface") |
 | 2026-12-14 | Portable performance ecosystem direction; PicoCalc sclang terminal plan |
 | 2026-12-10 | Knowledge base restructure; studio hardware inventory |

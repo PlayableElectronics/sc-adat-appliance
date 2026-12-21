@@ -2,7 +2,7 @@
 
 Date: 2026-09-16
 
-Status: agreed
+Status: superseded by [2026-12-21 Rustel is the center of operations](2026-12-21-rustel-center-of-operations.md)
 
 ## Decision
 

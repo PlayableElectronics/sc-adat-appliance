@@ -258,6 +258,12 @@
    "evidence": "write + VIEW page photo"
   },
   {
+   "addr": 1304,
+   "len": 1,
+   "name": "input pairs, bit k = inputs 2k+1/2k+2 (1 = paired); bits 4-5 set in the test song, unknown",
+   "evidence": "panel log 2026-12-21: unpairing inputs 1-2, 5-6, 7-8 cleared bits 0, 2, 3; restore must write it before the strips (pairing copies a strip onto its partner)"
+  },
+  {
    "addr": 1307,
    "len": 27,
    "name": "scene fade time per channel (26 order, then ST OUT at 1333), 0.1 s units, 0-250",

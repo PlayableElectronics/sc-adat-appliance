@@ -14,6 +14,7 @@ from collections import deque
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAP_PATH = os.path.join(HERE, '..', 'live-processor', 'aw2816', 'address-map.json')
 EDIT_SIZE = 1430          # edit buffer 0x0000-0x0595
+PAIRS = 1304              # input pairs: bit k = inputs 2k+1 and 2k+2 (seen in the panel log, 2026-12-21)
 SETUP_SIZE = 256
 
 # ---------------------------------------------------------------- tables
@@ -506,6 +507,8 @@ class AW:
             t = 922 + 8 * i + 1
             if now[t] != snap[t] and snap[t] in DYN_TYPE_PRESET:
                 self.function(2, DYN_TYPE_PRESET[snap[t]] - 1, i); written += 1
+        if now[PAIRS] != snap[PAIRS]:        # pairing copies one strip onto its partner: pairs first, the rest after
+            self.write(PAIRS, [snap[PAIRS]]); written += 1; time.sleep(0.3)
         if written: now = self.snapshot()
         for start in range(0, EDIT_SIZE, 32):
             end = min(start + 32, EDIT_SIZE)

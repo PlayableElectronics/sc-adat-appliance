@@ -173,7 +173,7 @@ address map also decodes stored scenes.
 |---|---|---|
 | 0–15 | scene title | ASCII |
 | 33–40 | input 1–8 fader | 0–127 (CC value = byte) |
-| 41–56 | presumably monitor 1–16 faders | not yet tested |
+| 41–56 | monitor 1–16 faders | 0–127, channel curve (camera, 2026-12-21) |
 | 57, 58 | return 1, 2 fader | 0–127 |
 | 59 | ST OUT fader | 0–127 |
 | 60–65 | AUX 1–6 master | 0–127 |

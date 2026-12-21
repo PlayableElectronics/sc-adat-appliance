@@ -94,7 +94,7 @@ def fader_to_db(raw):
 
 # Master faders (stereo out, AUX 1-6, bus 1-8) follow another curve than the channel faders: top = 0 dB, raw 101
 # = -10.4 dB. Measured 2026-12-21 with a steady tone, as real gain (stereo out every 3rd step from raw 19, AUX 1 at
-# 4 points within 0.6 dB; bus masters assumed the same). Between points: linear; below raw 19: the channel curve's shape.
+# 4 points within 0.6 dB; bus 1 master measured with a tone: within 0.1 dB from raw 127 to 26, 2026-12-21). Between points: linear; below raw 19: the channel curve's shape.
 MASTER_DB = [None, -90.7, -87.7, -85.7, -82.7, -80.7, -78.7, -75.7, -73.7, -70.7, -68.7, -65.7, -63.7, -60.7, -58.7, -57.7, -56.7, -55.7, -54.7, -53.7, -52.7, -51.7, -50.7, -49.9, -49.1, -48.3, -47.6, -46.9, -46.2, -45.5, -44.9, -44.2, -43.5, -42.7, -42.0, -41.3, -40.6, -39.9, -39.3, -38.6, -38.0, -37.3, -36.7, -36.0, -35.3, -34.7, -34.0, -33.3, -32.7, -32.0, -31.3, -30.7, -30.0, -29.5, -29.0, -28.5, -28.0, -27.6, -27.1, -26.6, -26.2, -25.7, -25.2, -24.8, -24.3, -23.8, -23.3, -22.8, -22.3, -21.9, -21.4, -20.9, -20.5, -20.0, -19.7, -19.3, -19.0, -18.7, -18.3, -18.0, -17.7, -17.3, -17.0, -16.7, -16.3, -16.0, -15.7, -15.3, -15.0, -14.6, -14.2, -13.8, -13.4, -13.1, -12.7, -12.3, -11.9, -11.5, -11.1, -10.8, -10.4, -10.0, -9.7, -9.3, -9.0, -8.6, -8.3, -8.0, -7.6, -7.3, -7.0, -6.6, -6.3, -6.0, -5.6, -5.3, -4.9, -4.5, -4.1, -3.6, -3.2, -2.7, -2.2, -1.8, -1.3, -0.9, -0.4, 0.0]
 
 
@@ -199,9 +199,9 @@ EFFECT_TYPES = [
 ]
 # Channel dynamics block, 8 bytes at 922 + 8*i (inputs 1-8, i = n-1). Checked on the Dyn. Edit screen (camera,
 # 2026-12-21) against presets 1, 2, 3, 13, 34, 35, 36 and written key-in/link values.
-DYN_TYPES = {0: 'COMP', 1: 'GATE', 2: 'DUCKING', 3: 'EXPAND', 4: 'COMPANDER H', 5: 'COMPANDER S'}   # 4 inferred
+DYN_TYPES = {0: 'COMP', 1: 'GATE', 2: 'DUCKING', 3: 'EXPAND', 4: 'COMPANDER H', 5: 'COMPANDER S'}   # all seen on screen
 DYN_KEYIN = ['SELF POST', 'SELF PRE', 'AUX1', 'AUX2', 'LEFT POST', 'LEFT PRE']                       # byte +0 >> 4
-DYN_LINK = {0: 'OFF', 4: 'BOTH', 5: 'L', 6: 'R'}                                                      # byte +0 & 15; R inferred
+DYN_LINK = {0: 'OFF', 4: 'BOTH', 5: 'L', 6: 'R'}                                                      # byte +0 & 15; all seen on screen
 # a factory dynamics preset of each type (for restore): 1 A.Dr.BD CMP, 3 GAT, 35 DUK, 2 EXP, 4 CPH, 8 CPS
 DYN_TYPE_PRESET = {0: 1, 1: 3, 2: 35, 3: 2, 4: 4, 5: 8}
 DYN_RATIOS = [1.0, 1.1, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 10, 20, 'inf']
@@ -311,7 +311,7 @@ def param_codec(type_no, pname):
     if p in ('MODE', 'ER NUM.'): return _lin(1, 1)
     if p == 'ROOMSIZE': return _lin(0.1, 1)
     if p == 'STAGE': return _lin(2, 1)
-    if p == 'PHASE': return _lin(5.625)            # 0.00-354.38 deg in 64 steps (manual; not seen off 0)
+    if p == 'PHASE': return _lin(5.625)            # 0.00-354.38 deg in 64 steps (screen: raw 1/2/8/16 = 5.63/11.25/45/90)
     if p == 'TONE': return _lin(1, -10)
     return (lambda r: r), (lambda v: int(v))
 
@@ -336,6 +336,45 @@ def frames(buf):
         else:
             i += 1
     return out, bytes(buf[i:])
+
+
+# The AW reports panel moves three ways (checked 2026-12-21 with key remote and the desk):
+#  - byte-format Parameter Change  F0 43 1n 3E 07 00 aH aL (dH dL)... F7
+#  - bit-format Parameter Change   F0 43 1n 3E 07 40 aH aL d... F7, one d per changed bit: value * 8 + bit.
+#    Paired channels send two (monitor ON1 -> bits 0 and 1).
+#  - the factory CTL table's CC, for anything in it (input ON, faders, pans, masters, AUX 5 sends).
+TX_CC_BYTE = {}
+for _i in range(8):
+    TX_CC_BYTE[1 + _i] = 33 + _i                 # input faders (value = byte)
+    TX_CC_BYTE[33 + _i] = 66 + _i                # bus masters
+    TX_CC_BYTE[102 + _i] = 74 + 6 * _i + 4       # input sends to AUX 5
+TX_CC_BYTE.update({21: 57, 22: 58, 23: 59})      # return faders, stereo master
+for _i in range(6): TX_CC_BYTE[24 + _i] = 60 + _i  # AUX masters
+TX_CC_PAN = {64 + _i: 356 + _i for _i in range(8)}   # byte = round(cc * 32 / 127), 16 = centre
+TX_CC_ON = {41 + _i: _i for _i in range(8)}          # input ON: bit at 263, cc >= 64 = ON
+
+
+def decode_tx(msg, ch=0):
+    """One message the AW sent -> [('byte', addr, value) | ('bit', addr, bit, 0/1)], or None if unknown."""
+    if len(msg) == 3 and msg[0] == 0xB0 | ch:
+        n, v = msg[1], msg[2]
+        if n in TX_CC_BYTE: return [('byte', TX_CC_BYTE[n], v)]
+        if n in TX_CC_PAN: return [('byte', TX_CC_PAN[n], int(round(v * 32 / 127)))]
+        if n in TX_CC_ON: return [('bit', 263, TX_CC_ON[n], int(v >= 64))]
+        return None
+    if len(msg) >= 10 and msg[:5] == bytes([0xF0, 0x43, 0x10 | ch, 0x3E, 0x07]) and msg[-1] == 0xF7:
+        kind, a, d = msg[5], msg[6] << 7 | msg[7], msg[8:-1]
+        if kind == 0x00 and len(d) % 2 == 0:
+            return [('byte', a + i, d[2 * i] << 4 | d[2 * i + 1]) for i in range(len(d) // 2)]
+        if kind == 0x40:
+            return [('bit', a, x & 7, x >> 3 & 1) for x in d]
+    return None
+
+
+ON_BITS = {(263, b): 'in%d' % (b + 1) for b in range(8)}
+ON_BITS.update({(265, b): 'mon%d' % (b + 1) for b in range(8)})
+ON_BITS.update({(264, b): 'mon%d' % (b + 9) for b in range(8)})
+ON_BITS.update({(267, 4): 'rtn1', (267, 5): 'rtn2', (267, 6): 'st'})
 
 
 class RawMidi:
@@ -519,8 +558,11 @@ class Mixer:
 
     def on(self, name, state=None):
         kind, k, _ = channel(name)
-        addr, bit = {'in': (263, k - 1), 'rtn': (267, 3 + k), 'st': (267, 6)}.get(kind, (None, None))
-        if addr is None: raise AWError('ON is mapped for in1-8, rtn1-2 and st only')
+        if kind == 'mon':                    # monitors 1-8 at 265, 9-16 at 264 (found with the ON keys)
+            addr, bit = (265, k - 1) if k <= 8 else (264, k - 9)
+        else:
+            addr, bit = {'in': (263, k - 1), 'rtn': (267, 3 + k), 'st': (267, 6)}.get(kind, (None, None))
+        if addr is None: raise AWError('ON is mapped for in1-8, mon1-16, rtn1-2 and st only')
         if state is not None: self.aw.set_bit(addr, bit, bool(state))
         return self.aw.get_bit(addr, bit)
 
@@ -583,9 +625,10 @@ class Mixer:
         return self.dyn(name)
 
     def dyn(self, name, key=None, link=None, threshold=None, attack=None, gain=None, range=None,
-            release=None, hold=None, decay=None, ratio=None, knee=None):
-        """Dynamics of in1-8 in real units. COMP/EXPAND/COMPANDER: threshold, attack, gain (out gain dB, 0.5 steps),
-        release (ms), ratio, knee (0 = hard, 1-5). GATE/DUCKING: threshold, attack, range (dB), hold (ms), decay (ms).
+            release=None, hold=None, decay=None, ratio=None, knee=None, width=None):
+        """Dynamics of in1-8 in real units. COMP/EXPAND: threshold, attack, gain (out gain dB, 0.5 steps),
+        release (ms), ratio, knee (0 = hard, 1-5). COMPANDER H/S: as COMP, but gain is 0..-18 dB (byte +7) and
+        width (dB, byte +4) replaces the knee (checked on the Dynamics Edit screen). GATE/DUCKING: threshold, attack, range (dB), hold (ms), decay (ms).
         key: SELF POST, SELF PRE, AUX1, AUX2, LEFT POST (the channel to the left), LEFT PRE. link: OFF/BOTH/L/R."""
         kind, k, _ = channel(name)
         if kind != 'in': raise AWError('dynamics are mapped for in1-8')
@@ -604,6 +647,13 @@ class Mixer:
         if attack is not None:
             if not 0 <= attack <= 120: raise AWError('attack 0..120 ms')
             new[3] = int(attack)
+        compander = cur[1] in (4, 5)
+        if compander and gain is not None:
+            if not -18 <= gain <= 0: raise AWError('compander out gain -18..0 dB')
+            new[7] = int(round(-gain * 2)); gain = None
+        if compander and width is not None:
+            if not 1 <= width <= 90: raise AWError('compander width 1..90 dB')
+            new[4] = int(width) - 1
         if gate:
             if range is not None:
                 if not -70 <= range <= 0: raise AWError('range -70..0 dB')
@@ -611,12 +661,12 @@ class Mixer:
             if hold is not None: new[5] = _nearest(GATE_HOLD_MS, hold)
             if decay is not None: new[6] = _nearest(GATE_DECAY_MS, decay)
         else:
-            if gain is not None:
+            if gain is not None and not compander:
                 if not 0 <= gain <= 18: raise AWError('out gain 0..18 dB')
                 new[4] = int(round(gain * 2))
             if release is not None: new[5] = _nearest(GATE_DECAY_MS, release)
             if ratio is not None: new[6] = DYN_RATIOS.index(ratio) if ratio == 'inf' else _nearest(DYN_RATIOS[:-1], ratio)
-            if knee is not None: new[7] = 0 if str(knee).lower() == 'hard' else int(knee)
+            if knee is not None and not compander: new[7] = 0 if str(knee).lower() == 'hard' else int(knee)
         if new != cur: self.aw.write(b, new, verify=True)
         r = self.aw.read(b, 8)
         s = lambda x: x - 256 if x > 127 else x
@@ -625,6 +675,9 @@ class Mixer:
         if r[1] in (1, 2):
             out.update(range=s(r[4]), hold=GATE_HOLD_MS[r[5]] if r[5] < len(GATE_HOLD_MS) else r[5],
                        decay=GATE_DECAY_MS[r[6]] if r[6] < len(GATE_DECAY_MS) else r[6])
+        elif r[1] in (4, 5):
+            out.update(width=r[4] + 1, gain=-r[7] / 2, release=GATE_DECAY_MS[r[5]] if r[5] < len(GATE_DECAY_MS) else r[5],
+                       ratio=DYN_RATIOS[r[6]] if r[6] < len(DYN_RATIOS) else r[6])
         else:
             out.update(gain=r[4] / 2, release=GATE_DECAY_MS[r[5]] if r[5] < len(GATE_DECAY_MS) else r[5],
                        ratio=DYN_RATIOS[r[6]] if r[6] < len(DYN_RATIOS) else r[6], knee='hard' if r[7] == 0 else r[7])

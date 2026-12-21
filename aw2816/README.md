@@ -45,9 +45,13 @@ writes to the mixer.
 
 - Channel faders (inputs, monitors, returns) follow the camera table exactly: 0 dB = raw 101, top = +6 dB. This was
   measured with a tone through the direct out and is within 0.1 dB.
-- Master faders (stereo out, AUX 1-6, bus 1-8) follow another curve: the top is 0 dB and raw 101 = -10.4 dB
-  (`MASTER_DB`, measured on the stereo out and AUX 1; the bus masters are assumed to match). The input path itself
-  is unity.
+- Master faders (stereo out, AUX 1-6, bus 1-8) follow another curve: the top is 0 dB and raw 101 = -10.0 dB
+  (`MASTER_DB`, measured with a tone on the stereo out, AUX 1 and bus 1). The input path itself is unity.
+  Buses follow pan the way the stereo bus does: hard pan is unity and the centre is -3 dB.
+- Monitor channels 1-16: faders at 41-56 (channel curve), ON at 265 (monitors 1-8) and 264 (9-16), bit per channel.
+  These were found by pressing the ON keys. Paired monitors switch together.
+- Dynamics: COMPANDER H/S keep their out gain in byte +7 (0 to -18 dB in 0.5 dB steps), and byte +4 is WIDTH
+  (dB = raw + 1). `Mixer.dyn(..., width=, gain=)` handles both.
 - `Mixer.eq(ch, band, f=Hz, q=, gain_db=, type=, filt=)` works in real units. F = 1000 * 2^((raw-72)/12) Hz,
   16 Hz-20.1 kHz. Q goes from 10 to 0.1. Gain is +-18 dB in 0.5 dB steps. The low band is PEAK/L.SHELF/HPF, the high
   band PEAK/H.SHELF/LPF. These were checked on the EQ Edit screen. Out-of-range values are refused: the AW would
@@ -129,9 +133,16 @@ use them.
   screen through a webcam. Delays of up to 2730 ms (Mono/Mod/LCR/Dist->Delay) and Ring Mod OSC FREQ are 32-bit
   values over two slots.
 
+Panel moves come back over OSC (`/aw/subscribe`), tested at the desk on 2026-12-21. The AW reports a move in one
+of three ways, and `awlib.decode_tx` reads all of them:
+- the factory CC, for anything in the CTL table (input faders and pans, masters, AUX 5 sends);
+- a bit-format Parameter Change for ON switches, one byte per changed switch (value * 8 + bit), two for a pair;
+- a byte-format Parameter Change for everything else.
+Subscribers get `/aw/changed addr value` or `/aw/bit addr bit value`, plus `/aw/fader`, `/aw/on` and `/aw/pan` in
+real units. Paired channels report both sides. Anything not decoded arrives as `/aw/raw`.
+
 Open:
-- Chorus AM/PM DEP. order: the two factory values are equal, so the screen can't show which is which.
-- Mod.Filter PHASE scale.
-- Channel EQ F/Q tables: they're still raw indexes.
-- Monitor-channel ON bits.
-- Panel-move feedback (`/aw/subscribe`) is tested offline only.
+- Byte 1376 holds 27 pairs (one per channel) of a mode (0-7) and a source code (16-33, 36-39), all [2, 16].
+  Nothing changed on the PATCH or VIEW pages or in the sound for any mode, so it's left alone.
+- Monitor faders: what the AW sends when one is moved by hand isn't known yet (no CC in the table). The bridge
+  will report it as `/aw/raw` hex when it's tried.

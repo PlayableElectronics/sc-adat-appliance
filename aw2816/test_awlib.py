@@ -276,5 +276,33 @@ class Osc(unittest.TestCase):
         self.assertEqual(got, [('/aw/changed', [33, 101]), ('/aw/fader', ['in1', 0.0])])
 
 
+class Dynamics(unittest.TestCase):
+    def test_presets_as_photographed(self):
+        fake, m = mixer()
+        fake.mem[930:938] = [0, 0, 246, 9, 6, 37, 8, 0]          # preset 13 Syn.Bass on input 2
+        self.assertEqual(m.dyn('in2'), {'type': 'COMP', 'on': False, 'key': 'SELF POST', 'link': 'OFF', 'threshold': -10,
+                                        'attack': 9, 'gain': 3.0, 'release': 229, 'ratio': 3.5, 'knee': 'hard'})
+        fake.mem[938:946] = [0, 2, 237, 93, 234, 202, 113, 0]    # preset 35 BGM Ducking on input 3
+        d = m.dyn('in3')
+        self.assertEqual((d['type'], d['threshold'], d['attack'], d['range'], d['hold'], d['decay']),
+                         ('DUCKING', -19, 93, -22, 1100, 5800))
+
+    def test_sidechain_settings(self):
+        fake, m = mixer()
+        fake.mem[930:938] = [52, 0, 246, 9, 6, 37, 8, 0]          # linked, key AUX2
+        d = m.dyn('in2', key='LEFT POST', link='OFF', threshold=-18, ratio=2, attack=0, release=100, gain=0, knee=2)
+        self.assertEqual(fake.mem[930:938], [0x40, 0, 238, 0, 0, 18, 5, 2])
+        self.assertEqual((d['key'], d['link'], d['ratio'], d['release']), ('LEFT POST', 'OFF', 2.0, 101))
+        with self.assertRaises(AWError): m.dyn('in2', threshold=-60)
+
+    def test_send_pre_polarity(self):
+        fake, m = mixer()
+        m.send('in1', 1, post=False)                             # pre-fader = bit set (measured)
+        self.assertEqual(fake.mem[272] & 1, 1)
+        self.assertFalse(m.send('in1', 1)['post'])
+        m.send('in1', 1, post=True)
+        self.assertEqual(fake.mem[272] & 1, 0)
+
+
 if __name__ == '__main__':
     unittest.main()

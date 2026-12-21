@@ -153,6 +153,13 @@ EFFECT_TYPES = [
     ('Multi Filter', ['TYPE 1', 'TYPE 2', 'TYPE 3', 'FREQ. 1', 'FREQ. 2', 'FREQ. 3', 'LEVEL 1', 'LEVEL 2',
                       'LEVEL 3', 'RESO. 1', 'RESO. 2', 'RESO. 3']),
 ]
+# Channel dynamics block, 8 bytes at 922 + 8*i (inputs 1-8, i = n-1). Checked on the Dyn. Edit screen (camera,
+# 2026-12-21) against presets 1, 2, 3, 13, 34, 35, 36 and written key-in/link values.
+DYN_TYPES = {0: 'COMP', 1: 'GATE', 2: 'DUCKING', 3: 'EXPAND', 4: 'COMPANDER H', 5: 'COMPANDER S'}   # 4 inferred
+DYN_KEYIN = ['SELF POST', 'SELF PRE', 'AUX1', 'AUX2', 'LEFT POST', 'LEFT PRE']                       # byte +0 >> 4
+DYN_LINK = {0: 'OFF', 4: 'BOTH', 5: 'L', 6: 'R'}                                                      # byte +0 & 15; R inferred
+DYN_RATIOS = [1.0, 1.1, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 10, 20, 'inf']
+
 HQ_PITCH = 18          # effect 2 only
 # Every type's layout and decoded factory values were compared with the AW2816 screen (camera, 2026-12-21).
 # Open point: Chorus shows AM DEP. before PM DEP. on screen, Rev+Chorus the reverse; equal factory values.
@@ -354,6 +361,8 @@ class AW:
         if addr < 0 or addr + n > EDIT_SIZE: raise AWError('read outside the edit buffer: %d+%d' % (addr, n))
         want = bytes(self._pc_head(0x10) + [0x00, addr >> 7, addr & 0x7F])
         for _ in range(self.retries):
+            # a late reply to an earlier request looks exactly like a fresh one: drop what is waiting first
+            self.events.extend(self.port.recv(0))
             self.port.send(self._pc_head(0x30) + [0x00, addr >> 7, addr & 0x7F, n, 0xF7])
             end = time.time() + self.timeout
             while time.time() < end:
@@ -481,10 +490,10 @@ class Mixer:
         if db is not None or raw is not None:
             self.aw.write(a, [raw if raw is not None else db_to_fader(db)], verify=True)
         if on is not None: self.aw.set_bit(298 + i, int(aux) - 1, on)
-        if post is not None: self.aw.set_bit(272 + i, int(aux) - 1, post)
+        if post is not None: self.aw.set_bit(272 + i, int(aux) - 1, not post)    # the bit means PRE (measured)
         r = self.aw.read(a, 1)[0]
         return {'raw': r, 'db': fader_to_db(r), 'on': self.aw.get_bit(298 + i, int(aux) - 1),
-                'post': self.aw.get_bit(272 + i, int(aux) - 1)}
+                'post': not self.aw.get_bit(272 + i, int(aux) - 1)}
 
     def route(self, name, dest, state=None):
         """Input to BUS 1-8 ('bus3') or stereo ('st')."""
@@ -512,6 +521,61 @@ class Mixer:
     def eq_on(self, name, state=None): return self._onbit(479, name, state)
     def dyn_on(self, name, state=None): return self._onbit(917, name, state)
     def delay_on(self, name, state=None): return self._onbit(421, name, state)
+
+    def dyn_lib(self, name, preset):
+        """Recall dynamics library program 1-128 (factory 1-40) onto an input; the type changes only this way."""
+        kind, k, _ = channel(name)
+        if kind != 'in': raise AWError('dynamics are mapped for in1-8')
+        self.aw.function(0x02, int(preset) - 1, k - 1)
+        return self.dyn(name)
+
+    def dyn(self, name, key=None, link=None, threshold=None, attack=None, gain=None, range=None,
+            release=None, hold=None, decay=None, ratio=None, knee=None):
+        """Dynamics of in1-8 in real units. COMP/EXPAND/COMPANDER: threshold, attack, gain (out gain dB, 0.5 steps),
+        release (ms), ratio, knee (0 = hard, 1-5). GATE/DUCKING: threshold, attack, range (dB), hold (ms), decay (ms).
+        key: SELF POST, SELF PRE, AUX1, AUX2, LEFT POST (the channel to the left), LEFT PRE. link: OFF/BOTH/L/R."""
+        kind, k, _ = channel(name)
+        if kind != 'in': raise AWError('dynamics are mapped for in1-8')
+        b = 922 + 8 * (k - 1)
+        cur = self.aw.read(b, 8)
+        gate = cur[1] in (1, 2)
+        new = list(cur)
+        if key is not None or link is not None:
+            kk = cur[0] >> 4 if key is None else DYN_KEYIN.index(str(key).upper().replace('(', ' ').replace(')', '').replace(' EQ', '').strip())
+            ll = cur[0] & 15 if link is None else {v: kv for kv, v in DYN_LINK.items()}[str(link).upper()]
+            new[0] = kk << 4 | ll
+        def sb(v): return int(v) & 0xFF
+        if threshold is not None:
+            if not -54 <= threshold <= 0: raise AWError('threshold -54..0 dB')
+            new[2] = sb(threshold)
+        if attack is not None:
+            if not 0 <= attack <= 120: raise AWError('attack 0..120 ms')
+            new[3] = int(attack)
+        if gate:
+            if range is not None:
+                if not -70 <= range <= 0: raise AWError('range -70..0 dB')
+                new[4] = sb(range)
+            if hold is not None: new[5] = _nearest(GATE_HOLD_MS, hold)
+            if decay is not None: new[6] = _nearest(GATE_DECAY_MS, decay)
+        else:
+            if gain is not None:
+                if not 0 <= gain <= 18: raise AWError('out gain 0..18 dB')
+                new[4] = int(round(gain * 2))
+            if release is not None: new[5] = _nearest(GATE_DECAY_MS, release)
+            if ratio is not None: new[6] = DYN_RATIOS.index(ratio) if ratio == 'inf' else _nearest(DYN_RATIOS[:-1], ratio)
+            if knee is not None: new[7] = 0 if str(knee).lower() == 'hard' else int(knee)
+        if new != cur: self.aw.write(b, new, verify=True)
+        r = self.aw.read(b, 8)
+        s = lambda x: x - 256 if x > 127 else x
+        out = {'type': DYN_TYPES.get(r[1], r[1]), 'on': self.dyn_on(name), 'key': DYN_KEYIN[r[0] >> 4] if r[0] >> 4 < 6 else r[0] >> 4,
+               'link': DYN_LINK.get(r[0] & 15, r[0] & 15), 'threshold': s(r[2]), 'attack': r[3]}
+        if r[1] in (1, 2):
+            out.update(range=s(r[4]), hold=GATE_HOLD_MS[r[5]] if r[5] < len(GATE_HOLD_MS) else r[5],
+                       decay=GATE_DECAY_MS[r[6]] if r[6] < len(GATE_DECAY_MS) else r[6])
+        else:
+            out.update(gain=r[4] / 2, release=GATE_DECAY_MS[r[5]] if r[5] < len(GATE_DECAY_MS) else r[5],
+                       ratio=DYN_RATIOS[r[6]] if r[6] < len(DYN_RATIOS) else r[6], knee='hard' if r[7] == 0 else r[7])
+        return out
 
     EQ_BANDS = {'low': 0, 'lmid': 4, 'hmid': 8, 'high': 12}
 

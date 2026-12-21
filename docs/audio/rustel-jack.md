@@ -33,10 +33,12 @@ git clone --branch v0.1.12 --depth 1 https://github.com/tzfm/rustel.git /tmp/rus
 git -C /tmp/rustel apply /path/to/sc-adat-appliance/patches/rustel/0001-native-jack-backend.patch
 git -C /tmp/rustel apply /path/to/sc-adat-appliance/patches/rustel/0002-csound-keep-plugins-loaded.patch
 cargo build --release -p rustel --no-default-features \
-  --features device-audio,studio,jack-backend
+  --features device-audio,studio,jack-backend,midi,osc
 ```
 
 The feature is deliberately opt-in. Existing CPAL builds are unchanged.
+`midi` gives `--midi-clock-out` and the CC lanes that drive the AW2816, and `osc` carries a score's `awSetup`
+message to `aw2816/awbridge.py`.
 `scripts/build-rustel-jack` performs these steps and applies every patch in
 `patches/rustel/` in name order.
 

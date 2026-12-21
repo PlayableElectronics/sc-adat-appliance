@@ -24,6 +24,7 @@ class FakeAW:
         self.out = []          # messages waiting to be read by the host
         self.keys = []         # (key, bit, down)
         self.functions = []
+        self.input_pairs = []  # e.g. [(1, 2)]: a dynamics library recall on one input of a pair loads both (seen 2026-12-21)
         self.program_changes = []
         self.writes = 0
 
@@ -68,7 +69,10 @@ class FakeAW:
                         self.recall_effect(ch - 23, num)
                 if fn == 2 and ch < 8:                    # dynamics library: sets the type (and parameters) of input ch+1
                     kinds = {v - 1: k for k, v in awlib.DYN_TYPE_PRESET.items()}
-                    if num in kinds: self.mem[922 + 8 * ch + 1] = kinds[num]
+                    if num in kinds:
+                        both = [p for p in self.input_pairs if ch + 1 in p]
+                        for k in (both[0] if both else (ch + 1,)):
+                            self.mem[922 + 8 * (k - 1) + 1:922 + 8 * k] = [kinds[num], 0xF0 - num, 0, 0, 0, 0, 0]
         elif m[:4] == [0xF0, 0x43, 0x20 | self.ch, 0x7E] and bytes(m[12:14]) == b'S ':
             body = []
             for v in self.setup: body += [v >> 4, v & 15]

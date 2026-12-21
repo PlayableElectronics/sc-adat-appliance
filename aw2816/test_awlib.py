@@ -460,6 +460,39 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(AWError): awbridge.apply_setup(m, {'inputs': {'9': {}}})
         with self.assertRaises(AWError): awbridge.setup_commands({'cmds': [['/aw/nope']]})
 
+    def test_setup_eq_and_dynamics(self):
+        import awbridge
+        fake, m = mixer()
+        spec = {'inputs': {'2': {'eq': {'low': {'type': 'HPF', 'f': 35, 'filt': True}, 'hmid': {'f': 300, 'gain_db': -2, 'q': 1.4}},
+                                 'dyn': {'type': 'COMP', 'threshold': -18, 'ratio': 2, 'attack': 30, 'release': 250, 'knee': 3, 'gain': 2}},
+                           '3': {'dyn': {'type': 'GATE', 'threshold': -40, 'range': -30, 'hold': 20, 'decay': 200}}}}
+        awbridge.apply_setup(m, spec)
+        self.assertTrue(m.eq_on('in2')); self.assertTrue(m.dyn_on('in2')); self.assertFalse(m.eq_on('in3'))
+        self.assertEqual(m.eq('in2', 'low'), {'type': 'HPF', 'f': m.eq('in2', 'low')['f'], 'on': True})
+        self.assertAlmostEqual(m.eq('in2', 'low')['f'], 35, delta=2)
+        hm = m.eq('in2', 'hmid'); self.assertEqual(hm['gain_db'], -2); self.assertAlmostEqual(hm['f'], 300, delta=15)
+        d = m.dyn('in2')
+        self.assertEqual((d['type'], d['threshold'], d['ratio'], d['attack'], d['knee'], d['gain']), ('COMP', -18, 2.0, 30, 3, 2.0))
+        self.assertEqual(d['key'], 'SELF POST')
+        g = m.dyn('in3'); self.assertEqual((g['type'], g['on'], g['threshold'], g['range']), ('GATE', True, -40, -30))
+        awbridge.apply_setup(m, {'inputs': {'2': {}}})               # not given: off again
+        self.assertFalse(m.eq_on('in2')); self.assertFalse(m.dyn_on('in2'))
+        self.assertEqual(m.eq('in2', 'high')['gain_db'], 0)          # bands not given: flat
+        self.assertEqual(m.eq('in2', 'high')['type'], 'PEAK')
+        for bad in ({'eq': {'mid': {}}}, {'eq': {'low': {'gain': 1}}}, {'dyn': {'ratio': 2, 'speed': 1}}, {'dyn': {'type': 'LIMIT'}}):
+            with self.assertRaises(AWError): awbridge.apply_setup(m, {'inputs': {'1': bad}})
+
+    def test_setup_dynamics_on_a_stereo_pair(self):
+        import awbridge
+        fake, m = mixer()
+        fake.input_pairs = [(1, 2)]                                   # a recall on in1 or in2 loads both
+        gate = {'type': 'GATE', 'threshold': -45, 'range': -20}
+        comp = {'type': 'GATE', 'threshold': -30, 'range': -10}
+        awbridge.apply_setup(m, {'inputs': {'1': {'dyn': gate}, '2': {'dyn': comp}}})
+        self.assertEqual((m.dyn('in1')['threshold'], m.dyn('in2')['threshold']), (-45, -30))   # nothing wiped
+        with self.assertRaisesRegex(AWError, 'stereo pair'):
+            awbridge.apply_setup(m, {'inputs': {'1': {'dyn': gate}, '2': {'dyn': {'type': 'COMP'}}}})
+
     def test_moves_dropped_on_new_setup_then_forwarded(self):
         import awbridge, json
         fake, m = mixer()

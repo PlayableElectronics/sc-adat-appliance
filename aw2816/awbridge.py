@@ -67,6 +67,42 @@ def extra(aw, cc, v):
     return None, None
 
 
+EQ_KEYS = ('type', 'f', 'q', 'gain_db', 'filt')        # in the order they are written (type first: it decides the rest)
+DYN_KEYS = ('key', 'link', 'threshold', 'attack', 'release', 'ratio', 'knee', 'width', 'gain', 'range', 'hold', 'decay')
+
+
+FLAT = {'low': {'type': 'PEAK', 'gain_db': 0}, 'lmid': {'gain_db': 0}, 'hmid': {'gain_db': 0}, 'high': {'type': 'PEAK', 'gain_db': 0}}
+
+
+def strip_commands(c, eq=None, dyn=None):
+    """The channel EQ and dynamics parameters of input c, switched off unless given. eq = {band: {type, f, q, gain_db,
+    filt}} (bands low, lmid, hmid, high; bands not given are made flat); dyn = {type, threshold, ratio, attack, release,
+    knee, gain, ...} (awlib Mixer.dyn). The dynamics type is set apart, by dyn_type_commands, before any of these."""
+    cmds = []
+    for band in (eq or {}):
+        if band not in FLAT: raise AWError('EQ bands are low, lmid, hmid, high')
+        bad = set(eq[band]) - set(EQ_KEYS)
+        if bad: raise AWError('EQ %s: unknown %s' % (band, ', '.join(sorted(bad))))
+    if eq:
+        for band in FLAT:
+            d = eq.get(band, FLAT[band])
+            cmds += [['/aw/eq', c, band, k, d[k]] for k in EQ_KEYS if k in d]
+    cmds.append(['/aw/eq/on', c, int(bool(eq))])
+    if dyn:
+        bad = set(dyn) - set(DYN_KEYS) - {'type'}
+        if bad: raise AWError('dynamics: unknown %s' % ', '.join(sorted(bad)))
+        dyn = {'key': 'SELF POST', **dyn}     # the strip's own signal unless the score names a key (a song may hold AUX2)
+        cmds += [['/aw/dyn', c, k, dyn[k]] for k in DYN_KEYS if k in dyn]
+    cmds.append(['/aw/dyn/on', c, int(bool(dyn))])
+    return cmds
+
+
+def dyn_types(spec):
+    """{'in1': 'GATE', ...}: the dynamics type each input asks for."""
+    return {'in%d' % int(n): str(d['dyn'].get('type', 'COMP')).upper()
+            for n, d in spec.get('inputs', {}).items() if d.get('dyn')}
+
+
 def setup_commands(spec):
     """Expand a setup description into awosc.py commands, in a safe order (faders down first)."""
     OFF = -99
@@ -74,10 +110,14 @@ def setup_commands(spec):
     for n in ins:
         if not 1 <= n <= 8: raise AWError('inputs are 1-8')
     cmds = [['/aw/fader', 'in%d' % n, OFF] for n in sorted(ins)]
+    # dynamics types first: a library recall on one input of a stereo pair loads both, so it would wipe the
+    # partner's parameters if they were already written (apply_setup checks the types at the end)
+    cmds += [['/aw/dyn/type', c, k] for c, k in sorted(dyn_types(spec).items())]
     for n, d in sorted(ins.items()):
         c = 'in%d' % n
         if 'src' in d: cmds.append(['/aw/insrc', n, d['src']])
-        cmds += [['/aw/eq/on', c, 0], ['/aw/dyn/on', c, 0], ['/aw/delay/on', c, 0],
+        cmds += strip_commands(c, d.get('eq'), d.get('dyn'))
+        cmds += [['/aw/delay/on', c, 0],
                  ['/aw/pan', c, int(d.get('pan', 0))], ['/aw/route', c, 'st', 1], ['/aw/on', c, 1]]
         cmds += [['/aw/route', c, 'bus%d' % b, 0] for b in range(1, 9)]
         sends = {int(a): s for a, s in d.get('sends', {}).items()}
@@ -112,6 +152,11 @@ def apply_setup(mixer, spec, log=print):
             fn(mixer, keys, rest[0] if rest else None)
         except (AWError, ValueError, KeyError, IndexError) as e:
             raise AWError('%s %s: %s' % (c[0], ' '.join(map(str, c[1:])), e))
+    for c, want in sorted(dyn_types(spec).items()):
+        got = mixer.dyn(c)['type']
+        if got != want:
+            raise AWError('%s dynamics are %s, not %s: %s is one of a stereo pair on the AW, and a pair shares its '
+                          'dynamics type (give both the same type, or unpair them on the AW)' % (c, got, want, c))
     return len(cmds)
 
 

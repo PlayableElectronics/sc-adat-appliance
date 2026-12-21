@@ -82,6 +82,12 @@ def _lvl(v):
 
 
 # path -> (number of key args, handler(mixer, keys, value) -> reply args after keys)
+def _osc(v):
+    """A value OSC can carry: bools as 0/1, numbers as they are, the rest as text."""
+    if isinstance(v, bool): return int(v)
+    return v if isinstance(v, (int, float)) else str(v)
+
+
 HANDLERS = {
     '/aw/fader': (1, lambda m, k, v: [_db(m.fader(k[0], **({} if v is None else _lvl(v))))]),
     '/aw/on': (1, lambda m, k, v: [int(m.on(k[0], None if v is None else bool(v)))]),
@@ -94,6 +100,10 @@ HANDLERS = {
     '/aw/phase': (1, lambda m, k, v: [int(m.phase(k[0], None if v is None else bool(v)))]),
     '/aw/eq/on': (1, lambda m, k, v: [int(m.eq_on(k[0], None if v is None else bool(v)))]),
     '/aw/dyn/on': (1, lambda m, k, v: [int(m.dyn_on(k[0], None if v is None else bool(v)))]),
+    '/aw/eq': (3, lambda m, k, v: [_osc(m.eq(k[0], k[1], **({} if v is None else {k[2]: v}))
+                                       .get('on' if k[2] == 'filt' else k[2]))]),
+    '/aw/dyn': (2, lambda m, k, v: [_osc(m.dyn(k[0], **({} if v is None else {k[1]: v})).get(k[1]))]),
+    '/aw/dyn/type': (1, lambda m, k, v: [str(m.dyn(k[0])['type'] if v is None else m.dyn_type(k[0], v))]),
     '/aw/delay/on': (1, lambda m, k, v: [int(m.delay_on(k[0], None if v is None else bool(v)))]),
     '/aw/insrc': (1, lambda m, k, v: [str(m.input_source(int(k[0]), v))]),
     '/aw/slot': (1, lambda m, k, v: [str(m.slot_out(int(k[0]), v))]),

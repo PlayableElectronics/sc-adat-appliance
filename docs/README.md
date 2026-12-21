@@ -26,7 +26,8 @@ folder. When documents disagree, see [Which document wins](#which-document-wins)
 
 ### `decisions/`: agreed decisions
 - [README.md](decisions/README.md): index of every decision, including those recorded inside other docs
-- [sc-adat-control-architecture-decision.md](decisions/sc-adat-control-architecture-decision.md): native SuperCollider control and automation
+- [2026-12-21-rustel-center-of-operations.md](decisions/2026-12-21-rustel-center-of-operations.md): Rustel scores are the live authority, the AW2816 mixes
+- [sc-adat-control-architecture-decision.md](decisions/sc-adat-control-architecture-decision.md): native SuperCollider control and automation (superseded)
 
 ### `platform/`: OS, builds, deployment, real-time
 - [container-build.md](platform/container-build.md): containerized build laboratory

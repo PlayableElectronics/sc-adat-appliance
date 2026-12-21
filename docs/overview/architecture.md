@@ -2,6 +2,10 @@
 
 ## Production Runtime Boundary — Architectural Decision
 
+> Superseded for the live path on 2026-12-21: Rustel scores are the live authority and drive the AW2816. See
+> [Rustel is the center of operations](../decisions/2026-12-21-rustel-center-of-operations.md). The text below
+> describes the SuperCollider appliance as decided on 2026-09-26.
+
 Status: accepted 2026-09-26. This is the normative production boundary for
 the SC-ADAT appliance. The current Debian/Docker mixer is a development and
 hardware-validation environment; its helper processes MUST NOT be mistaken

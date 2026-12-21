@@ -10,38 +10,213 @@
   },
   "channel_order_26": "input 1-8, monitor 1-16, return 1-2 (27 with stereo out where present)",
   "entries": [
-    {"addr": 0, "len": 16, "name": "scene title", "format": "ASCII", "evidence": "guided"},
-    {"addr": 16, "len": 1, "name": "scene protect", "evidence": "inferred (matches 33-byte scene header)"},
-    {"addr": 17, "len": 16, "name": "second name (song?) e.g. SPOZNIENI", "format": "ASCII", "evidence": "guided"},
-    {"addr": 33, "len": 8, "name": "input 1-8 fader", "range": "0-127", "evidence": "cc"},
-    {"addr": 41, "len": 16, "name": "monitor 1-16 fader", "range": "0-127", "evidence": "guided (41 measured), rest inferred"},
-    {"addr": 57, "len": 2, "name": "return 1-2 fader", "range": "0-127", "evidence": "cc"},
-    {"addr": 59, "len": 1, "name": "stereo out fader", "range": "0-127", "evidence": "cc"},
-    {"addr": 60, "len": 6, "name": "AUX 1-6 master", "range": "0-127", "evidence": "cc"},
-    {"addr": 66, "len": 8, "name": "BUS 1-8 master", "range": "0-127", "evidence": "cc"},
-    {"addr": 74, "stride": 6, "name": "AUX k send level, channel n: 74 + 6*(n-1) + (k-1)", "range": "0-127", "evidence": "cc (AUX 5, inputs 1-8); monitors/returns in the 26-channel order inferred"},
-    {"addr": 263, "len": 1, "name": "input 1-8 ON (bit n-1)", "evidence": "cc; polarity to confirm"},
-    {"addr": 267, "len": 1, "name": "return 1 ON bit 4, return 2 ON bit 5, stereo ON bit 6", "evidence": "cc; polarity to confirm"},
-    {"addr": 272, "len": 26, "name": "AUX send POST, one byte per channel (26 order), bit k-1 = AUX k", "evidence": "guided (input 1, monitor 1, monitor 9, return 1)"},
-    {"addr": 298, "len": 26, "name": "AUX send ON, one byte per channel (26 order), bit k-1 = AUX k; default 63", "evidence": "guided"},
-    {"addr": 324, "len": 8, "name": "input n BUS 1-8 assign (bit = bus)", "evidence": "guided (inputs 1-2)"},
-    {"addr": 351, "len": 1, "name": "stereo assign, bit n-1 = input n", "evidence": "guided (inputs 1-2)"},
-    {"addr": 356, "len": 8, "name": "input 1-8 pan", "range": "0-32, 16 = centre", "evidence": "cc"},
-    {"addr": 380, "len": 4, "name": "return 1 L/R, return 2 L/R pan", "range": "0-32", "evidence": "cc"},
-    {"addr": 384, "len": 1, "name": "stereo out balance", "range": "0-32", "evidence": "cc"},
-    {"addr": 387, "len": 1, "name": "phase, bit n-1 = input n (1 = reverse)", "evidence": "guided"},
-    {"addr": 392, "len": 8, "name": "input n ATT", "range": "seen 0-96", "evidence": "guided (inputs 1-2)"},
-    {"addr": 421, "len": 1, "name": "delay on, bit n-1 = input n", "evidence": "guided (inputs 1-3)"},
-    {"addr": 426, "stride": 2, "name": "delay time input n: 426 + 2*(n-1), high then low byte", "evidence": "guided (inputs 1-3)"},
-    {"addr": 479, "len": 1, "name": "EQ on, bit n-1 = input n", "evidence": "guided"},
-    {"addr": 484, "stride": 16, "name": "EQ block per channel (27 order): +0 LOW Q, +1 LOW F, +2 LOW G (signed, 0.5 dB), +3 LOW type, +4..6 L-MID Q/F/G, +8..10 H-MID Q/F/G, +12..14 HIGH Q/F/G, +15 HIGH type", "evidence": "guided (inputs 1-3); monitor 1 at 612 inferred"},
-    {"addr": 917, "len": 1, "name": "dynamics on, bit n-1 = input n", "evidence": "guided (bit message)"},
-    {"addr": 922, "stride": 8, "name": "dynamics block per channel: +0 key-in, +2 threshold (signed), +3 attack, +4 gain, +5 release, +6 ratio, +7 type or knee", "evidence": "guided (inputs 1-3)"},
-    {"addr": 1122, "len": 16, "name": "effect 1 program name", "format": "ASCII", "evidence": "guided (library recall)"},
-    {"addr": 1139, "name": "effect 1 parameters, mostly 2 bytes each; meanings per effect type", "evidence": "guided, unnamed"},
-    {"addr": 1334, "len": 8, "name": "input channel n source: 16-23 = AD 1-8, 24-31 = SLOT 1-8", "evidence": "guided (input 1 set to SLOT 1 = 24)"},
-    {"addr": 1346, "len": 16, "name": "recorder input n source (BUS/DIR)", "range": "seen 46-60", "evidence": "guided (recorder input 1)"},
-    {"addr": 1366, "len": 8, "name": "slot (ADAT) output n source", "range": "seen 0-85", "evidence": "guided (slot out 1)"}
+    {
+      "addr": 0,
+      "len": 16,
+      "name": "scene title",
+      "format": "ASCII",
+      "evidence": "guided"
+    },
+    {
+      "addr": 16,
+      "len": 1,
+      "name": "scene protect",
+      "evidence": "inferred (matches 33-byte scene header)"
+    },
+    {
+      "addr": 17,
+      "len": 16,
+      "name": "second name (song?) e.g. SPOZNIENI",
+      "format": "ASCII",
+      "evidence": "guided"
+    },
+    {
+      "addr": 33,
+      "len": 8,
+      "name": "input 1-8 fader",
+      "range": "0-127",
+      "evidence": "cc"
+    },
+    {
+      "addr": 41,
+      "len": 16,
+      "name": "monitor 1-16 fader",
+      "range": "0-127",
+      "evidence": "guided (41 measured), rest inferred"
+    },
+    {
+      "addr": 57,
+      "len": 2,
+      "name": "return 1-2 fader",
+      "range": "0-127",
+      "evidence": "cc"
+    },
+    {
+      "addr": 59,
+      "len": 1,
+      "name": "stereo out fader",
+      "range": "0-127",
+      "evidence": "cc"
+    },
+    {
+      "addr": 60,
+      "len": 6,
+      "name": "AUX 1-6 master",
+      "range": "0-127",
+      "evidence": "cc"
+    },
+    {
+      "addr": 66,
+      "len": 8,
+      "name": "BUS 1-8 master",
+      "range": "0-127",
+      "evidence": "cc"
+    },
+    {
+      "addr": 74,
+      "stride": 6,
+      "name": "AUX k send level, channel n: 74 + 6*(n-1) + (k-1)",
+      "range": "0-127",
+      "evidence": "cc (AUX 5, inputs 1-8); monitors/returns in the 26-channel order inferred"
+    },
+    {
+      "addr": 263,
+      "len": 1,
+      "name": "input 1-8 ON (bit n-1; 1 = ON, factory 255)",
+      "evidence": "cc: CC41=127 sets, =0 clears, repeatable"
+    },
+    {
+      "addr": 267,
+      "len": 1,
+      "name": "return 1 ON bit 4, return 2 ON bit 5, stereo ON bit 6",
+      "evidence": "cc; same polarity as 263 expected (1 = ON)"
+    },
+    {
+      "addr": 272,
+      "len": 26,
+      "name": "AUX send POST, one byte per channel (26 order), bit k-1 = AUX k",
+      "evidence": "guided (input 1, monitor 1, monitor 9, return 1)"
+    },
+    {
+      "addr": 298,
+      "len": 26,
+      "name": "AUX send ON, one byte per channel (26 order), bit k-1 = AUX k; default 63",
+      "evidence": "guided"
+    },
+    {
+      "addr": 324,
+      "len": 8,
+      "name": "input n BUS 1-8 assign (bit = bus)",
+      "evidence": "guided (inputs 1-2); MIDI write of bit 0 shown on the routing page and carried audio"
+    },
+    {
+      "addr": 351,
+      "len": 1,
+      "name": "stereo assign, bit n-1 = input n",
+      "evidence": "guided (inputs 1-2)"
+    },
+    {
+      "addr": 356,
+      "len": 8,
+      "name": "input 1-8 pan",
+      "range": "0-32, 16 = centre",
+      "evidence": "cc"
+    },
+    {
+      "addr": 380,
+      "len": 4,
+      "name": "return 1 L/R, return 2 L/R pan",
+      "range": "0-32",
+      "evidence": "cc"
+    },
+    {
+      "addr": 384,
+      "len": 1,
+      "name": "stereo out balance",
+      "range": "0-32",
+      "evidence": "cc"
+    },
+    {
+      "addr": 387,
+      "len": 1,
+      "name": "phase, bit n-1 = input n (1 = reverse)",
+      "evidence": "guided"
+    },
+    {
+      "addr": 392,
+      "len": 8,
+      "name": "input n ATT",
+      "range": "seen 0-96",
+      "evidence": "guided (inputs 1-2)"
+    },
+    {
+      "addr": 421,
+      "len": 1,
+      "name": "delay on, bit n-1 = input n",
+      "evidence": "guided (inputs 1-3)"
+    },
+    {
+      "addr": 426,
+      "stride": 2,
+      "name": "delay time input n: 426 + 2*(n-1), high then low byte",
+      "evidence": "guided (inputs 1-3)"
+    },
+    {
+      "addr": 479,
+      "len": 1,
+      "name": "EQ on, bit n-1 = input n",
+      "evidence": "guided"
+    },
+    {
+      "addr": 484,
+      "stride": 16,
+      "name": "EQ block per channel (27 order): +0 LOW Q, +1 LOW F, +2 LOW G (signed, 0.5 dB), +3 LOW type, +4..6 L-MID Q/F/G, +8..10 H-MID Q/F/G, +12..14 HIGH Q/F/G, +15 HIGH type",
+      "evidence": "guided (inputs 1-3); 27 identical factory blocks 484-915 (monitor 1 = 612, return 1 = 868, stereo = 900) by structure"
+    },
+    {
+      "addr": 917,
+      "len": 1,
+      "name": "dynamics on, bit n-1 = input n",
+      "evidence": "guided (bit message)"
+    },
+    {
+      "addr": 922,
+      "stride": 8,
+      "name": "dynamics block per channel: +0 key-in, +2 threshold (signed), +3 attack, +4 gain, +5 release, +6 ratio, +7 type or knee",
+      "evidence": "guided (inputs 1-3)"
+    },
+    {
+      "addr": 1122,
+      "len": 16,
+      "name": "effect 1 program name",
+      "format": "ASCII",
+      "evidence": "guided (library recall)"
+    },
+    {
+      "addr": 1139,
+      "name": "effect 1 parameters, mostly 2 bytes each; meanings per effect type",
+      "evidence": "guided, unnamed"
+    },
+    {
+      "addr": 1334,
+      "len": 8,
+      "name": "input channel n source: 16-23 = AD 1-8, 24-31 = SLOT 1-8",
+      "evidence": "guided + read: AD n = 15+n (inputs 2-8 = 17-23), SLOT 1 = 24"
+    },
+    {
+      "addr": 1346,
+      "len": 16,
+      "name": "recorder input n source (BUS/DIR)",
+      "range": "seen 46-60",
+      "evidence": "guided (recorder input 1)"
+    },
+    {
+      "addr": 1366,
+      "len": 8,
+      "name": "slot (ADAT) output n source: 0 = RDR 1 (factory 0..7 = RDR 1-8, recorder track direct outs), 46 = BUS 1",
+      "range": "seen 0-85",
+      "evidence": "guided + read + AW2816 Option page label; audio round trip RME->AW in 1->BUS 1->slot out 1->RME in 1 verified 2026-12-21"
+    }
   ],
   "messages_seen_from_aw2816": [
     "F0 43 10 3E 07 10 aH aL v1 v2 F7 - 7-bit format, one value per paired channel",

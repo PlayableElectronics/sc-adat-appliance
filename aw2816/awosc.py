@@ -18,6 +18,8 @@ the resulting value, on the same path, to the sender. Errors come back as /aw/er
   /aw/subscribe [i:port]                     panel changes -> /aw/changed i:addr i:value, /aw/bit i:addr i:bit i:0/1
                                              readable too: /aw/fader s:ch f:dB, /aw/on s:ch i:0/1, /aw/pan s:in i:-16..16
                                              anything not decoded -> /aw/raw s:hex
+                                             REMOTE B moves -> /aw/remote i:strip s:fader|on i:value
+--mixer HOST:PORT sends REMOTE B faders/ON keys to the appliance mixer (awsurface.py).
 Bursts are coalesced: only the newest value per control is written.
 """
 import argparse, json, os, select, socket, struct, sys, time
@@ -114,9 +116,10 @@ def _osc_val(v):
 
 
 class Bridge:
-    def __init__(self, mixer, sock, log=None):
+    def __init__(self, mixer, sock, log=None, surface=None):
         self.m, self.sock, self.log = mixer, sock, log or (lambda *a: None)
         self.subscribers = set()
+        self.surface = surface          # awsurface.Surface: REMOTE B faders/ON keys go there
 
     def reply(self, addr, path, *args):
         try:
@@ -165,11 +168,17 @@ class Bridge:
         return keep
 
     def feedback(self, msgs):
-        """Forward the AW's own reports of panel moves (Parameter Changes and CCs) to subscribers."""
-        if not self.subscribers: return
+        """Forward the AW's own reports of panel moves (Parameter Changes and CCs) to subscribers,
+        and REMOTE B moves to the surface (and to subscribers as /aw/remote i:strip s:fader|on i:value)."""
+        if not self.subscribers and not self.surface: return
         out = []
         for msg in msgs:
             changes = awlib.decode_tx(msg, self.m.aw.ch)
+            if changes:
+                for c in changes:
+                    if c[0] == 'remote': out.append(('/aw/remote',) + tuple(c[1:]))
+                if self.surface: changes = self.surface.feed(changes)
+                else: changes = [c for c in changes if c[0] != 'remote']
             if changes is None:
                 out.append(('/aw/raw', msg.hex(' '))); continue
             for c in changes:
@@ -186,6 +195,7 @@ class Bridge:
                 if 356 <= a < 364: out.append(('/aw/pan', 'in%d' % (a - 355), v - 16))
         for s in list(self.subscribers):
             for m in out: self.reply(s, *m)
+        return out
 
     def serve(self, stop=lambda: False):
         while not stop():
@@ -216,14 +226,27 @@ def main(argv=None):
     p.add_argument('--port', type=int, default=9216)
     p.add_argument('--dev', default=None)
     p.add_argument('--channel', type=int, default=1)
+    p.add_argument('--mixer', metavar='HOST:PORT', help='REMOTE B faders/ON keys drive the appliance mixer groups '
+                   '(mixerctl, usually 127.0.0.1:57120)')
+    p.add_argument('--surface-port', action='store_true', help='also send REMOTE B moves to the ALSA port "AW Surface"')
     a = p.parse_args(argv)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind((a.host, a.port)); sock.setblocking(False)
     mixer = Mixer(AW(RawMidi(a.dev), channel=a.channel))
     log = lambda s: print(time.strftime('%H:%M:%S'), s, file=sys.stderr, flush=True)
     log('awosc listening on %s:%d, AW2816 on %s channel %d' % (a.host, a.port, mixer.aw.port.dev, a.channel))
+    surface = None
+    if a.mixer or a.surface_port:
+        import awsurface
+        seq = None
+        if a.surface_port:
+            import alsaseq
+            seq = alsaseq.SeqPort('AW Surface')
+        surface = awsurface.Surface(awsurface.parse_hostport(a.mixer) if a.mixer else None, seq, log)
+        log('REMOTE B surface -> %s' % ', '.join(x for x in ((a.mixer and 'mixer ' + a.mixer),
+                                                             (a.surface_port and 'ALSA port "AW Surface"')) if x))
     try:
-        Bridge(mixer, sock, log).serve()
+        Bridge(mixer, sock, log, surface).serve()
     except KeyboardInterrupt:
         pass
     return 0

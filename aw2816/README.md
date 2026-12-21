@@ -142,6 +142,24 @@ of four ways, and `awlib.decode_tx` reads all of them:
 Subscribers get `/aw/changed addr value` or `/aw/bit addr bit value`, plus `/aw/fader`, `/aw/on` and `/aw/pan` in
 real units. Paired channels report both sides. Anything not decoded arrives as `/aw/raw`.
 
+## The AW as a control surface (REMOTE B)
+
+The AW's REMOTE B layer turns faders 1-8 into a controller without touching its own mix: they send CC 7 on MIDI
+channels 9-16, apart from the AW's own CCs on channel 1. Switch it on once at the panel: REMOTE, F2 (Remote B),
+then the REMOTE B button at the right from DISABLE to ENABLE. The ON keys of REMOTE B send nothing until they're
+programmed (LEARN on the same page). `awsurface.py` passes the moves on:
+
+- **No score playing:** `./lab aw osc --mixer 127.0.0.1:57120` drives the appliance mixer. Fader N sets
+  `groupLevel{N-1}` on the AW's fader curve (the 0 dB mark = 1.0, the top = +6 dB = 2.0, the mixer's maximum); ON N
+  sets `group{N-1}Mute`.
+- **During a score:** `awbridge.py` publishes the ALSA port "AW Surface" (`alsaseq.py`, libasound through ctypes).
+  Fader N is CC N and ON N is CC 10+N, on channel 1. A Rustel score reads them with `midin('AW Surface')`; the lab
+  prelude has `awFader(n)`, `awOn(n)`, and `awSteps()`/`awNotes()` for an 8-step sequence where fader N sets step N
+  and a fader at the bottom is a rest. (Rustel's own `slider()` is something else: its on-screen slider.)
+- Tested at the desk on 2026-12-21: faders 1, 2 and 8 arrive about 10 times a sweep, 0-127.
+
 Open:
+- The appliance mixer and Rustel can't sound at the same time yet: the mixer's container starts its own JACK on
+  the RME while Rustel uses the host's JACK.
 - Byte 1376 holds 27 pairs (one per channel) of a mode (0-7) and a source code (16-33, 36-39), all [2, 16].
   Nothing changed on the PATCH or VIEW pages or in the sound for any mode, so it's left alone.

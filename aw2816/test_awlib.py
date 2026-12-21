@@ -285,7 +285,8 @@ class Osc(unittest.TestCase):
                 bytes.fromhex('b0 29 7f'),                             # input 1 ON by CC 41
                 bytes.fromhex('b0 44 00'),                             # input 5 pan to L16 by CC 68
                 bytes.fromhex('b0 17 7f'),                             # stereo master to the top by CC 23
-                bytes.fromhex('f0 43 10 3e 07 10 00 21 05 f7')]        # a format we haven't seen yet
+                bytes.fromhex('f0 43 10 3e 07 10 00 29 60 60 f7'),     # monitor 1+2 (paired) faders, 7-bit
+                bytes.fromhex('f0 43 10 3e 07 20 00 21 05 f7')]        # a format we haven't seen
         self.b.feedback(msgs)
         got = []
         while True:
@@ -298,7 +299,9 @@ class Osc(unittest.TestCase):
             ('/aw/bit', [263, 0, 1]), ('/aw/on', ['in1', 1]),
             ('/aw/changed', [360, 0]), ('/aw/pan', ['in5', -16]),
             ('/aw/changed', [59, 127]), ('/aw/fader', ['st', 0.0]),
-            ('/aw/raw', ['f0 43 10 3e 07 10 00 21 05 f7'])])
+            ('/aw/changed', [41, 96]), ('/aw/fader', ['mon1', awlib.fader_to_db(96)]),
+            ('/aw/changed', [42, 96]), ('/aw/fader', ['mon2', awlib.fader_to_db(96)]),
+            ('/aw/raw', ['f0 43 10 3e 07 20 00 21 05 f7'])])
 
     def test_decode_tx_cc_scaling(self):
         # pan CCs measured against memory: 0 -> 0 (L16), 63/64/65 -> 16, 126/127 -> 32

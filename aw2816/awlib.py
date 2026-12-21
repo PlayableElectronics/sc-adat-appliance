@@ -338,8 +338,9 @@ def frames(buf):
     return out, bytes(buf[i:])
 
 
-# The AW reports panel moves three ways (checked 2026-12-21 with key remote and the desk):
+# The AW reports panel moves four ways (checked 2026-12-21 with key remote and the desk):
 #  - byte-format Parameter Change  F0 43 1n 3E 07 00 aH aL (dH dL)... F7
+#  - 7-bit Parameter Change        F0 43 1n 3E 07 10 aH aL v... F7, one value per address (monitor faders)
 #  - bit-format Parameter Change   F0 43 1n 3E 07 40 aH aL d... F7, one d per changed bit: value * 8 + bit.
 #    Paired channels send two (monitor ON1 -> bits 0 and 1).
 #  - the factory CTL table's CC, for anything in it (input ON, faders, pans, masters, AUX 5 sends).
@@ -366,6 +367,8 @@ def decode_tx(msg, ch=0):
         kind, a, d = msg[5], msg[6] << 7 | msg[7], msg[8:-1]
         if kind == 0x00 and len(d) % 2 == 0:
             return [('byte', a + i, d[2 * i] << 4 | d[2 * i + 1]) for i in range(len(d) // 2)]
+        if kind == 0x10:                         # 7-bit: one value per address (monitor faders; a pair sends 2)
+            return [('byte', a + i, x) for i, x in enumerate(d)]
         if kind == 0x40:
             return [('bit', a, x & 7, x >> 3 & 1) for x in d]
     return None

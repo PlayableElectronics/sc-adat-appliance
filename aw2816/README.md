@@ -134,9 +134,10 @@ use them.
   values over two slots.
 
 Panel moves come back over OSC (`/aw/subscribe`), tested at the desk on 2026-12-21. The AW reports a move in one
-of three ways, and `awlib.decode_tx` reads all of them:
+of four ways, and `awlib.decode_tx` reads all of them:
 - the factory CC, for anything in the CTL table (input faders and pans, masters, AUX 5 sends);
 - a bit-format Parameter Change for ON switches, one byte per changed switch (value * 8 + bit), two for a pair;
+- a 7-bit Parameter Change for monitor faders, one value per address (a pair sends two);
 - a byte-format Parameter Change for everything else.
 Subscribers get `/aw/changed addr value` or `/aw/bit addr bit value`, plus `/aw/fader`, `/aw/on` and `/aw/pan` in
 real units. Paired channels report both sides. Anything not decoded arrives as `/aw/raw`.
@@ -144,5 +145,3 @@ real units. Paired channels report both sides. Anything not decoded arrives as `
 Open:
 - Byte 1376 holds 27 pairs (one per channel) of a mode (0-7) and a source code (16-33, 36-39), all [2, 16].
   Nothing changed on the PATCH or VIEW pages or in the sound for any mode, so it's left alone.
-- Monitor faders: what the AW sends when one is moved by hand isn't known yet (no CC in the table). The bridge
-  will report it as `/aw/raw` hex when it's tried.

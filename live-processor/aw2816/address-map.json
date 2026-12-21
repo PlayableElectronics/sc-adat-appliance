@@ -212,6 +212,11 @@
    "evidence": "recall sweep 1-41"
   },
   {
+   "addr": 1182,
+   "name": "effect 1 BYPASS (1 = ON); effect 2 at 1246 (+64)",
+   "evidence": "camera: Effect Edit page, ENTER on BYPASS changed only this byte 1 -> 0 (2026-12-21)"
+  },
+  {
    "addr": 1186,
    "len": 16,
    "name": "effect 2 program name (effect 2 = effect 1 block + 64)",

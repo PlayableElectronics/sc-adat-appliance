@@ -1,0 +1,24 @@
+#!/bin/sh
+# ./lab aw ... : Yamaha AW2816 control over MIDI (aw2816/README.md).
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+case "${1:-}" in
+  ""|-h|--help)
+    cat <<'EOF'
+Usage: ./lab aw <awctl command ...>    e.g. ./lab aw status, ./lab aw fader in1 -10, ./lab aw fx 1
+       ./lab aw osc [--host H] [--port 9216]   run the OSC bridge (foreground)
+       ./lab aw test [--hw]             offline tests; --hw also runs the hardware test
+                                        (empty test song loaded; it changes then restores settings)
+Device: $AW_MIDI (default /dev/snd/midiC2D0). See aw2816/README.md.
+EOF
+    ;;
+  osc) shift; exec python3 "$ROOT/aw2816/awosc.py" "$@" ;;
+  test)
+    shift
+    python3 -m py_compile "$ROOT"/aw2816/*.py
+    (cd "$ROOT/aw2816" && python3 -m unittest -v test_awlib)
+    if [ "${1:-}" = --hw ]; then (cd "$ROOT/aw2816" && AW_HW=1 python3 -m unittest -v hwtest_awlib); fi
+    echo 'PASS aw2816 tests'
+    ;;
+  *) exec python3 "$ROOT/aw2816/awctl.py" "$@" ;;
+esac

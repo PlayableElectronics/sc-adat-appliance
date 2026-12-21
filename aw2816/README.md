@@ -1,0 +1,89 @@
+# AW2816 control (MIDI library, CLI, OSC bridge)
+
+This folder controls a Yamaha AW2816 from Debian over USB-MIDI. It is built on the measured address map,
+[`../live-processor/aw2816/address-map.json`](../live-processor/aw2816/address-map.json); see
+[`AUTOMATION.md`](../live-processor/aw2816/AUTOMATION.md) for how that map was measured. It uses the Python
+standard library only.
+
+The Rust crate in `live-processor/aw2816` stays as the read-only archive and backup tool. Everything here
+writes to the mixer.
+
+| File | Purpose |
+|---|---|
+| `awlib.py` | `RawMidi` (ALSA rawmidi), `AW` (memory read/write, keys, function calls, snapshot/restore), `Mixer` (named controls with units) |
+| `awctl.py` | command line, also run as `./lab aw ...` |
+| `awosc.py` | OSC bridge, `./lab aw osc` (UDP 127.0.0.1:9216 by default) |
+| `fakeaw.py` | simulated AW2816 for offline tests |
+| `test_awlib.py` | offline tests (`./lab aw test`) |
+| `hwtest_awlib.py` | hardware test, empty test song only (`./lab aw test --hw`) |
+
+## Setup the AW2816 needs
+
+- MIDI cable both ways, set on the MIDI screen: Rx/Tx channel 1, PARAMETER CHANGE RX and TX on, BULK on, ECHO off.
+  Program Change RX is needed for program-change scene recall; function calls don't need it.
+- The device is `/dev/snd/midiC2D0` (Midiplus MidiLink Mini). Override with `AW_MIDI` or `--dev`.
+- Only one program can hold the MIDI port at a time: stop the OSC bridge before running `awctl`.
+
+## Examples
+
+```sh
+./lab aw status                        # inputs, stereo fader, slot outs, both effects
+./lab aw fader in1 -10                 # dB through the measured fader curve (0 dB = raw 101, max +6)
+./lab aw fader st off
+./lab aw on in2 off ; ./lab aw pan in1 -8 ; ./lab aw route in1 bus1 on
+./lab aw send in1 5 -6 --on            # AUX 5 send
+./lab aw fade in1 2.5 ; ./lab aw group in1 mute E
+./lab aw slot 1 bus1 ; ./lab aw insrc 1 slot1 ; ./lab aw omni 3 aux3
+./lab aw fx 1                          # type, decoded parameters, mix
+./lab aw fx 1 load "reverb hall" ; ./lab aw fx 1 set "rev time" 2.5 ; ./lab aw fx 2 set mix 60
+./lab aw types                         # all 41 effect types and their parameters
+./lab aw key HOME ; ./lab aw key AUX5 F1   # press panel keys
+./lab aw snapshot before.json ; ./lab aw restore before.json
+```
+
+## OSC
+
+Every path answers the sender with the resulting value. A message without a value is a query. Errors come
+back as `/aw/error path message`.
+
+```
+/aw/ping                                 -> /aw/pong
+/aw/fader   s:ch [f:dB]                   in1-8 mon1-16 rtn1-2 st aux1-6 bus1-8; dB < -80 = off
+/aw/on s:ch [i]   /aw/pan s:ch [i]   /aw/route s:ch s:dest [i]   /aw/fade s:ch [f]
+/aw/send s:ch i:aux [f:dB]   /aw/send/on ...   /aw/send/post ...
+/aw/phase /aw/eq/on /aw/dyn/on /aw/delay/on  s:ch [i]
+/aw/insrc i:n [s]   /aw/slot i:n [s]   /aw/omni i:n [s]
+/aw/fx i:fx (-> JSON)   /aw/fx/load i:fx s|i:program   /aw/fx/param i:fx s:name [f|s]
+/aw/scene/recall i:n   /aw/key s:KEY ...
+/aw/subscribe [i:port]   panel moves -> /aw/changed i:addr i:value, faders also -> /aw/fader s:ch f:dB
+```
+
+When a burst arrives, only the newest value per control is written. Measured on the AW2816: a query takes
+about 8 ms, a verified write about 40 ms, and a burst of 51 fader moves became 2 writes.
+
+## Safety
+
+- Every setter reads the value back. The AW2816 silently refuses out-of-range values, so a refused write
+  raises an error instead of passing unnoticed.
+- `restore` recalls the right effect type first, because an effect's type can't be written directly. It
+  then rewrites only the 32-byte blocks that differ and verifies all 1430 bytes.
+- `snapshot` never overwrites a file. `scene store` needs `--yes`. Setup memory is read-only here, because it
+  also holds the MIDI port settings.
+- Routing commands can create feedback through the appliance. An AW path that returns to RME input 1
+  (e.g. `slot 1 bus1` with input 1 on BUS 1) reached 0 dBFS once. The hardware test never changes
+  slot outs or input sources.
+
+## Verified
+
+- Offline: 23 tests (`./lab aw test`).
+- Hardware: 4 tests against the empty test song. Each run restores the edit buffer byte for byte.
+- All 41 effect types: every factory program was loaded and the decoded values compared with the AW2816
+  screen through a webcam. Delays of up to 2730 ms (Mono/Mod/LCR/Dist->Delay) and Ring Mod OSC FREQ are 32-bit
+  values over two slots.
+
+Open:
+- Chorus AM/PM DEP. order: the two factory values are equal, so the screen can't show which is which.
+- Mod.Filter PHASE scale.
+- Channel EQ F/Q tables: they're still raw indexes.
+- Monitor-channel ON bits.
+- Panel-move feedback (`/aw/subscribe`) is tested offline only.

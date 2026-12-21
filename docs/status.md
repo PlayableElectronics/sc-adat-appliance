@@ -27,9 +27,12 @@ same commit as the work that changes it. Details live in the linked documents.
   physical acceptance item is still open. See
   [stereo-performance-recording.md](audio/stereo-performance-recording.md#physical-acceptance-tests-still-required).
 - **Rustel**: needs a physical listening test on the RME outputs.
-- **Native Rust live processor and AW2816 MIDI** are offline foundations, not
-  yet integrated into a live path. See
-  [live-processor](../live-processor/README.md).
+- **Native Rust live processor** is an offline foundation, not yet integrated
+  into a live path. See [live-processor](../live-processor/README.md).
+- **AW2816 control** (`./lab aw`, OSC bridge on 9216) works against the real
+  mixer, tested on an empty test song. It is not yet wired to the appliance
+  mixer or to sclang. Panel-move feedback is tested offline only. See
+  [aw2816/README.md](../aw2816/README.md).
 - **Dyaxis**: the U17 application candidate failed with `Checksum Failed`
   twice. No further candidate is authorized. The next step is the powered-off
   continuity table, then a passive logic-analyzer capture. See
@@ -63,6 +66,7 @@ The near-term items are:
 
 | Date | Work |
 |---|---|
+| 2026-12-21 | AW2816 measured address map (camera + MIDI); control library, `./lab aw` CLI and OSC bridge |
 | 2026-12-14 | Portable performance ecosystem direction; PicoCalc sclang terminal plan |
 | 2026-12-10 | Knowledge base restructure; studio hardware inventory |
 | 2026-12-01 | Rustel native JACK backend, eight outputs, Csound segfault fix |

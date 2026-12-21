@@ -230,3 +230,11 @@ Two-byte effect parameters must be written in one Parameter Change message, and 
 - **Groups and fades:** fader groups (1250) and mute groups (1277) are one byte per channel, one-hot. Scene fade times sit at 1307–1333, in 0.1 s units.
 - **Setup memory** ('S' bulk, 256 bytes) holds the preferences and the oscillator. It is mapped by toggling buttons through the key remote and diffing dumps. I don't write it directly, because the same memory holds the MIDI settings. Number fields such as pre/post-roll, rollback and grid need the data wheel, which has no key-remote code.
 - **Song data:** virtual-track selection lives in neither memory, but cursor + ENTER through the key remote changes it reliably.
+
+### Control layer (2026-12-21)
+
+The map is now used by [`aw2816/`](../../aw2816/README.md), a standard-library Python package with these
+parts: the library, `./lab aw` (CLI), an OSC bridge, offline tests against a simulated AW2816, and a hardware
+test that restores the edit buffer byte for byte. Effect layouts for all 41 types were checked on screen with
+a webcam. The check showed that delays of up to 2730 ms (and Ring Mod OSC FREQ) are 32-bit values over two
+slots. Those have to be written in a single 4-byte message.

@@ -66,6 +66,9 @@ class FakeAW:
                 if fn == 3 and ch in (24, 25) and num < len(awlib.EFFECT_TYPES):
                     if not (num == awlib.HQ_PITCH and ch == 24):
                         self.recall_effect(ch - 23, num)
+                if fn == 2 and ch < 8:                    # dynamics library: sets the type (and parameters) of input ch+1
+                    kinds = {v - 1: k for k, v in awlib.DYN_TYPE_PRESET.items()}
+                    if num in kinds: self.mem[922 + 8 * ch + 1] = kinds[num]
         elif m[:4] == [0xF0, 0x43, 0x20 | self.ch, 0x7E] and bytes(m[12:14]) == b'S ':
             body = []
             for v in self.setup: body += [v >> 4, v & 15]
@@ -82,7 +85,7 @@ class FakeAW:
                 continue
             if 356 <= addr < 364 and v > 32:          # pans
                 continue
-            if addr in (1179, 1243):                  # effect type: changes only by library recall
+            if addr in (1179, 1243) or (922 <= addr < 986 and (addr - 922) % 8 == 1):   # effect / dynamics type: library recall only
                 continue
             self.mem[addr] = v
         self.writes += 1

@@ -92,6 +92,50 @@ def fader_to_db(raw):
     return None if raw == 0 else FADER_DB[raw]
 
 
+# Master faders (stereo out, AUX 1-6, bus 1-8) follow another curve than the channel faders: top = 0 dB, raw 101
+# = -10.4 dB. Measured 2026-12-21 with a steady tone, as real gain (stereo out every 3rd step from raw 19, AUX 1 at
+# 4 points within 0.6 dB; bus masters assumed the same). Between points: linear; below raw 19: the channel curve's shape.
+MASTER_DB = [None, -90.7, -87.7, -85.7, -82.7, -80.7, -78.7, -75.7, -73.7, -70.7, -68.7, -65.7, -63.7, -60.7, -58.7, -57.7, -56.7, -55.7, -54.7, -53.7, -52.7, -51.7, -50.7, -49.9, -49.1, -48.3, -47.6, -46.9, -46.2, -45.5, -44.9, -44.2, -43.5, -42.7, -42.0, -41.3, -40.6, -39.9, -39.3, -38.6, -38.0, -37.3, -36.7, -36.0, -35.3, -34.7, -34.0, -33.3, -32.7, -32.0, -31.3, -30.7, -30.0, -29.5, -29.0, -28.5, -28.0, -27.6, -27.1, -26.6, -26.2, -25.7, -25.2, -24.8, -24.3, -23.8, -23.3, -22.8, -22.3, -21.9, -21.4, -20.9, -20.5, -20.0, -19.7, -19.3, -19.0, -18.7, -18.3, -18.0, -17.7, -17.3, -17.0, -16.7, -16.3, -16.0, -15.7, -15.3, -15.0, -14.6, -14.2, -13.8, -13.4, -13.1, -12.7, -12.3, -11.9, -11.5, -11.1, -10.8, -10.4, -10.0, -9.7, -9.3, -9.0, -8.6, -8.3, -8.0, -7.6, -7.3, -7.0, -6.6, -6.3, -6.0, -5.6, -5.3, -4.9, -4.5, -4.1, -3.6, -3.2, -2.7, -2.2, -1.8, -1.3, -0.9, -0.4, 0.0]
+
+
+def db_to_master(db):
+    if db is None or (isinstance(db, str) and db.lower() in ('-inf', 'off')) or float(db) < -80: return 0
+    return min(range(1, 128), key=lambda i: (abs(MASTER_DB[i] - float(db)), i))
+
+
+def master_to_db(raw): return None if raw == 0 else MASTER_DB[raw]
+
+
+# Channel EQ block (16 bytes at 484 + 16*i, inputs/monitors/returns, st = 26): bands low/lmid/hmid/high at +0/+4/+8/+12
+# as Q, F, gain; +3 low type, +15 high type. Checked on the EQ Edit screen (camera, 2026-12-21).
+EQ_LOW_TYPES = {'PEAK': 0, 'L.SHELF': 2, 'HPF': 5}       # read: 0-1 PEAK, 2-4 L.SHELF, 5 HPF
+EQ_HIGH_TYPES = {'PEAK': 0, 'H.SHELF': 3, 'LPF': 4}      # read: 0-2 PEAK, 3 H.SHELF, 4-5 LPF
+
+
+def eq_f_hz(raw): return round(1000 * 2 ** ((raw - 72) / 12), 1)
+
+
+def eq_f_raw(hz):
+    import math
+    r = int(round(72 + 12 * math.log2(float(hz) / 1000)))
+    if not 0 <= r <= 124: raise AWError('EQ frequency is 16 Hz - 20.1 kHz')
+    return r
+
+
+def eq_band_decode(blk, band):
+    o = {'low': 0, 'lmid': 4, 'hmid': 8, 'high': 12}[band]
+    q, f, g = blk[o:o + 3]
+    if band == 'low': kind = 'PEAK' if blk[3] <= 1 else 'L.SHELF' if blk[3] <= 4 else 'HPF'
+    elif band == 'high': kind = 'PEAK' if blk[15] <= 2 else 'H.SHELF' if blk[15] == 3 else 'LPF'
+    else: kind = 'PEAK'
+    out = {'type': kind, 'f': eq_f_hz(f)}
+    if kind in ('HPF', 'LPF'): out['on'] = g != 0xFF
+    else:
+        out['gain_db'] = (g - 256 if g > 127 else g) / 2
+        if kind == 'PEAK': out['q'] = EQ_Q[q] if q < len(EQ_Q) else q
+    return out
+
+
 def _nearest(table, value):
     return min(range(len(table)), key=lambda i: abs(table[i] - float(value)))
 
@@ -158,6 +202,8 @@ EFFECT_TYPES = [
 DYN_TYPES = {0: 'COMP', 1: 'GATE', 2: 'DUCKING', 3: 'EXPAND', 4: 'COMPANDER H', 5: 'COMPANDER S'}   # 4 inferred
 DYN_KEYIN = ['SELF POST', 'SELF PRE', 'AUX1', 'AUX2', 'LEFT POST', 'LEFT PRE']                       # byte +0 >> 4
 DYN_LINK = {0: 'OFF', 4: 'BOTH', 5: 'L', 6: 'R'}                                                      # byte +0 & 15; R inferred
+# a factory dynamics preset of each type (for restore): 1 A.Dr.BD CMP, 3 GAT, 35 DUK, 2 EXP, 4 CPH, 8 CPS
+DYN_TYPE_PRESET = {0: 1, 1: 3, 2: 35, 3: 2, 4: 4, 5: 8}
 DYN_RATIOS = [1.0, 1.1, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 10, 20, 'inf']
 
 HQ_PITCH = 18          # effect 2 only
@@ -404,6 +450,10 @@ class AW:
             t = 1179 + 64 * (fx - 1)
             if now[t] != snap[t]:
                 self.function(3, snap[t], 23 + fx); written += 1
+        for i in range(8):                   # so does a channel's dynamics type: recall a factory preset of that type
+            t = 922 + 8 * i + 1
+            if now[t] != snap[t] and snap[t] in DYN_TYPE_PRESET:
+                self.function(2, DYN_TYPE_PRESET[snap[t]] - 1, i); written += 1
         if written: now = self.snapshot()
         for start in range(0, EDIT_SIZE, 32):
             end = min(start + 32, EDIT_SIZE)
@@ -458,11 +508,14 @@ class Mixer:
         return {'in': 33, 'mon': 41, 'rtn': 57, 'st': 59}[kind] + k - 1
 
     def fader(self, name, db=None, raw=None):
+        """Fader in dB of real gain. Masters (st, aux1-6, bus1-8) use the measured master curve (top 0 dB)."""
         a = self._fader_addr(name)
+        master = a >= 59                      # 59 st, 60-65 aux masters, 66-73 bus masters
+        to_raw, to_db = (db_to_master, master_to_db) if master else (db_to_fader, fader_to_db)
         if db is not None or raw is not None:
-            self.aw.write(a, [raw if raw is not None else db_to_fader(db)], verify=True)
+            self.aw.write(a, [raw if raw is not None else to_raw(db)], verify=True)
         r = self.aw.read(a, 1)[0]
-        return {'raw': r, 'db': fader_to_db(r)}
+        return {'raw': r, 'db': to_db(r)}
 
     def on(self, name, state=None):
         kind, k, _ = channel(name)
@@ -579,18 +632,30 @@ class Mixer:
 
     EQ_BANDS = {'low': 0, 'lmid': 4, 'hmid': 8, 'high': 12}
 
-    def eq(self, name, band, q=None, f=None, gain_db=None):
-        """Channel EQ band (raw Q/F indexes; gain in dB, 0.5 dB steps). Channel F/Q tables are not mapped yet."""
+    def eq(self, name, band, f=None, q=None, gain_db=None, type=None, filt=None):
+        """Channel EQ band in real units (checked on the EQ Edit screen, 2026-12-21).
+        f: Hz, 1/12-octave steps, 16 Hz-20.1 kHz. q: 10 .. 0.1 (41 steps). gain_db: -18..+18, 0.5 dB steps.
+        type: low PEAK/L.SHELF/HPF, high PEAK/H.SHELF/LPF (mids are always PEAK). filt: HPF/LPF on (True) or off."""
         _, _, i = channel(name)
-        base = 484 + 16 * i + self.EQ_BANDS[band.lower()]
-        if q is not None: self.aw.write(base, [int(q)], verify=True)
-        if f is not None: self.aw.write(base + 1, [int(f)], verify=True)
+        b = band.lower()
+        base = 484 + 16 * i
+        o = self.EQ_BANDS[b]
+        cur = self.aw.read(base, 16)
+        new = list(cur)
+        if f is not None: new[o + 1] = eq_f_raw(f)
+        if q is not None: new[o] = _nearest(EQ_Q, q)
         if gain_db is not None:
             g = int(round(float(gain_db) * 2))
             if not -36 <= g <= 36: raise AWError('gain is -18..+18 dB')
-            self.aw.write(base + 2, [g & 0xFF], verify=True)
-        q_, f_, g_ = self.aw.read(base, 3)
-        return {'q': q_, 'f': f_, 'gain_db': (g_ - 256 if g_ > 127 else g_) / 2}
+            new[o + 2] = g & 0xFF
+        if type is not None:
+            if b not in ('low', 'high'): raise AWError('only the low and high bands have a type')
+            codes = EQ_LOW_TYPES if b == 'low' else EQ_HIGH_TYPES
+            if str(type).upper() not in codes: raise AWError('%s type: %s' % (b, ', '.join(codes)))
+            new[3 if b == 'low' else 15] = codes[str(type).upper()]
+        if filt is not None: new[o + 2] = 0 if filt else 0xFF
+        if new != cur: self.aw.write(base, new, verify=True)
+        return eq_band_decode(self.aw.read(base, 16), b)
 
     def fade(self, name, seconds=None):
         _, _, i = channel(name)

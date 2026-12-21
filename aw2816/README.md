@@ -41,6 +41,20 @@ writes to the mixer.
 ./lab aw snapshot before.json ; ./lab aw restore before.json
 ```
 
+## Levels and EQ
+
+- Channel faders (inputs, monitors, returns) follow the camera table exactly: 0 dB = raw 101, top = +6 dB. This was
+  measured with a tone through the direct out and is within 0.1 dB.
+- Master faders (stereo out, AUX 1-6, bus 1-8) follow another curve: the top is 0 dB and raw 101 = -10.4 dB
+  (`MASTER_DB`, measured on the stereo out and AUX 1; the bus masters are assumed to match). The input path itself
+  is unity.
+- `Mixer.eq(ch, band, f=Hz, q=, gain_db=, type=, filt=)` works in real units. F = 1000 * 2^((raw-72)/12) Hz,
+  16 Hz-20.1 kHz. Q goes from 10 to 0.1. Gain is +-18 dB in 0.5 dB steps. The low band is PEAK/L.SHELF/HPF, the high
+  band PEAK/H.SHELF/LPF. These were checked on the EQ Edit screen. Out-of-range values are refused: the AW would
+  accept them and show broken knobs.
+- `restore()` recalls a factory dynamics preset where a channel's dynamics type differs, because, like an
+  effect's type, it can't be written directly.
+
 ## Dynamics and sidechain
 
 `Mixer.dyn_lib(ch, preset)` recalls a dynamics library program (the type changes only this way). `Mixer.dyn(ch, ...)`

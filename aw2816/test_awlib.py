@@ -4,7 +4,7 @@ Expected display values come from camera photos of the real AW2816 (see AUTOMATI
 import io, json, os, socket, tempfile, unittest
 from contextlib import redirect_stdout
 
-import awlib, awctl, awosc
+import awlib, awctl, awosc, awsurface
 from awlib import AW, AWError, Mixer
 from fakeaw import FakeAW
 
@@ -308,6 +308,54 @@ class Osc(unittest.TestCase):
         self.assertEqual([awlib.decode_tx(bytes([0xB0, 68, v]))[0][2] for v in (0, 64, 127)], [0, 16, 32])
         self.assertEqual(awlib.decode_tx(bytes([0xB0, 45, 0])), [('bit', 263, 4, 0)])
         self.assertIsNone(awlib.decode_tx(bytes([0xB1, 1, 0])))                 # another MIDI channel
+
+
+class SurfaceTests(unittest.TestCase):
+    """REMOTE B layer: faders send CC 7 on MIDI channels 9-16, ON keys anything else on the strip's channel."""
+
+    class Seq:
+        def __init__(self): self.sent = []
+        def send(self, data): self.sent.append(bytes(data).hex(' '))
+
+    def setUp(self):
+        self.rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.rx.bind(('127.0.0.1', 0)); self.rx.settimeout(1)
+        self.seq = self.Seq()
+        self.s = awsurface.Surface(self.rx.getsockname(), self.seq)
+
+    def tearDown(self):
+        self.rx.close()
+
+    def got(self):
+        return awosc.osc_decode(self.rx.recvfrom(4096)[0])[0]
+
+    def test_decode(self):
+        d = lambda h: awlib.decode_tx(bytes.fromhex(h))
+        self.assertEqual(d('b8 07 65'), [('remote', 1, 'fader', 101)])
+        self.assertEqual(d('bf 07 7f'), [('remote', 8, 'fader', 127)])
+        self.assertEqual(d('b9 50 00'), [('remote', 2, 'on', 0)])
+        self.assertEqual(d('9c 3c 40'), [('remote', 5, 'on', 1)])
+        self.assertEqual(d('8c 3c 00'), [])
+        self.assertEqual(d('b0 07 10'), [('byte', 39, 16)])             # channel 1 is still the AW's own table
+        self.assertIsNone(d('b1 07 10'))
+
+    def test_fader_curve(self):
+        self.assertEqual([awsurface.fader_amp(r) for r in (0, 101, 127)], [0.0, 1.0, 1.9953])
+
+    def test_mixer_and_score(self):
+        self.s.feed(awlib.decode_tx(bytes.fromhex('b8 07 65')))           # fader 1 at 0 dB
+        self.assertEqual(self.got(), ('/mixer/set', ['groupLevel0', 1.0]))
+        self.s.feed(awlib.decode_tx(bytes.fromhex('bf 50 00')))           # strip 8 ON off
+        path, (key, v) = self.got(); self.assertEqual((path, key, v), ('/mixer/set', 'group7Mute', 1.0))
+        self.s.feed(awlib.decode_tx(bytes.fromhex('bf 50 7f')))
+        self.assertEqual(self.got()[1], ['group7Mute', 0.0])
+        self.assertEqual(self.seq.sent, ['b0 01 65', 'b0 12 00', 'b0 12 7f'])
+
+    def test_osc_bridge_passes_remote_moves(self):
+        b = awosc.Bridge(Mixer(AW(FakeAW(), pace=0, timeout=0.05)), self.rx, surface=self.s)
+        out = b.feedback([bytes.fromhex('ba 07 00'), bytes.fromhex('b0 01 65')])
+        self.assertEqual(out, [('/aw/remote', 3, 'fader', 0), ('/aw/changed', 33, 101), ('/aw/fader', 'in1', 0.0)])
+        self.assertEqual(self.got(), ('/mixer/set', ['groupLevel2', 0.0]))
+        self.assertEqual(self.seq.sent, ['b0 03 00'])
 
 
 class Dynamics(unittest.TestCase):

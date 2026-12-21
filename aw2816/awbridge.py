@@ -116,8 +116,10 @@ def apply_setup(mixer, spec, log=print):
 
 
 class Bridge:
-    def __init__(self, aw, bars=None, forever=False, verbose=True, log=print):
+    def __init__(self, aw, bars=None, forever=False, verbose=True, log=print, surface=None):
         self.aw, self.m, self.log, self.verbose = aw, Mixer(aw), log, verbose
+        self.surface = surface       # awsurface.Surface: REMOTE B moves go to the score's "AW Surface" port
+        self.port_lock = threading.Lock()    # held by the setup (its reads) and by the remote reader (each poll)
         self.bars, self.forever = bars, forever
         self.lock = threading.Lock(); raw = aw.port.send
         def send(data):
@@ -143,7 +145,8 @@ class Bridge:
         self.mode = 'drop'; self.buffer = []
         self.log('setup: applying (moves of this play are dropped; play again)')
         try:
-            n = apply_setup(self.m, spec, self.log)      # moves are dropped meanwhile: only the setup uses the port
+            with self.port_lock:
+                n = apply_setup(self.m, spec, self.log)  # moves are dropped meanwhile: only the setup uses the port
         except AWError as e:
             self.log('setup failed: %s' % e); return
         self.applied = h
@@ -161,6 +164,14 @@ class Bridge:
                 if path != '/dirt/play': continue
                 kv = dict(zip(args[0::2], args[1::2]))
                 if 'awsetup' in kv: self.on_setup(str(kv['awsetup']))
+
+    # --- REMOTE B surface (reader thread)
+    def remote_loop(self):
+        while True:
+            with self.port_lock:
+                msgs = list(self.aw.events) + self.aw.port.recv(0.02); self.aw.events.clear()
+            for msg in msgs: self.surface.feed(awlib.decode_tx(msg, self.aw.ch))
+            time.sleep(0.005)
 
     # --- moves (main thread)
     def go_forward(self):
@@ -186,6 +197,7 @@ class Bridge:
 
     def run(self, osc_port=None):
         if osc_port: threading.Thread(target=self.osc_loop, args=(osc_port,), daemon=True).start()
+        if self.surface: threading.Thread(target=self.remote_loop, daemon=True).start()
         p = subprocess.Popen(['aseqdump', '-p', 'Midi Through'], stdout=subprocess.PIPE, text=True)
         self.log('ready')
         for line in p.stdout:
@@ -216,11 +228,20 @@ def main(argv=None):
     a.add_argument('--bars', type=int, help='stop after this many bars (the setup can set it)')
     a.add_argument('--forever', action='store_true', help='keep bridging across plays (live use)')
     a.add_argument('--quiet', action='store_true')
+    a.add_argument('--no-surface', action='store_true', help='don\'t pass REMOTE B moves to the "AW Surface" port')
     o = a.parse_args(argv)
     lk = threading.Lock()
     def log(s):
         with lk: print(s, flush=True)       # two threads log: keep lines whole
-    Bridge(AW(RawMidi()), bars=o.bars, forever=o.forever, verbose=not o.quiet, log=log).run(o.osc_port)
+    surface = None
+    if not o.no_surface:
+        try:
+            import alsaseq, awsurface
+            surface = awsurface.Surface(seq=alsaseq.SeqPort('AW Surface'))
+            log('REMOTE B faders/ON keys -> ALSA port "AW Surface" (midin(\'AW Surface\') in the score)')
+        except OSError as e:
+            log('no surface port: %s' % e)
+    Bridge(AW(RawMidi()), bars=o.bars, forever=o.forever, verbose=not o.quiet, log=log, surface=surface).run(o.osc_port)
 
 
 if __name__ == '__main__':

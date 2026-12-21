@@ -356,7 +356,16 @@ TX_CC_ON = {41 + _i: _i for _i in range(8)}          # input ON: bit at 263, cc 
 
 
 def decode_tx(msg, ch=0):
-    """One message the AW sent -> [('byte', addr, value) | ('bit', addr, bit, 0/1)], or None if unknown."""
+    """One message the AW sent -> [('byte', addr, value) | ('bit', addr, bit, 0/1) | ('remote', strip, kind, value)],
+    or None if unknown. Remote: the REMOTE B layer sends on MIDI channels 9-16, one per strip; CC 7 is the fader
+    (kind 'fader', 0-127), anything else is the strip's ON key (kind 'on', 0/1; a note-on counts as a press = 1)."""
+    if len(msg) == 3 and 0x88 <= msg[0] <= 0x9F or len(msg) == 3 and 0xB8 <= msg[0] <= 0xBF:
+        if msg[0] & 0x0F >= 8:
+            strip = (msg[0] & 0x0F) - 7
+            if msg[0] & 0xF0 == 0xB0:
+                return [('remote', strip, 'fader', msg[2])] if msg[1] == 7 else [('remote', strip, 'on', int(msg[2] >= 64))]
+            if msg[0] & 0xF0 == 0x90 and msg[2] > 0: return [('remote', strip, 'on', 1)]
+            return []                                   # note-off: nothing to do
     if len(msg) == 3 and msg[0] == 0xB0 | ch:
         n, v = msg[1], msg[2]
         if n in TX_CC_BYTE: return [('byte', TX_CC_BYTE[n], v)]

@@ -135,6 +135,65 @@ ECHO]" under Program Change.
 5. **Build USB-MIDI into the release image** (kernel and tools), and test it
    in the candidate boot.
 
+## 6. First hardware results (2026-12-21)
+
+Setup: a Midiplus MidiLink Mini (USB, `hw:2,0,0`) on `lab`, both ways to
+MIDI IN and MIDI OUT/THRU. The AW2816 has an empty 44.1 kHz test song; its
+MIDI channel is 1, with PARAMETER CHANGE RX and BULK on.
+
+**Links**
+- ADAT: the RME shows `ADAT1: Sync` at 44,100 Hz in autosync. The RME follows
+  the AW2816's clock, and the ADAT1 "No Lock" from September is gone with the
+  AW2816 attached.
+- MIDI works both ways, including system-exclusive messages.
+- Send requests **one at a time**. A burst of 15 requests lost bytes at the
+  start of the first reply.
+
+**Replies**
+- A Parameter Value Request is answered as `F0 43 10 3E 07 00 aH aL` followed
+  by the 4-bit data pairs. The count byte is not echoed.
+- Bulk requests return correct checksums: scene 127 (the edit buffer, 2,837
+  bytes), the CTL table (352 bytes), setup (522 bytes) and the PGM table.
+- PGM table on this unit: PC 1–99 recall scenes 1–99, PC 100 recalls scene 0,
+  PC 101–128 aren't assigned.
+
+**The edit buffer is the scene layout.** Edit-buffer address N = byte N of a
+scene dump. All 1,397 bytes after the header match, and 0–32 are the 7-bit
+header: scene title (16), protect (1), a second 16-character name. So the
+address map also decodes stored scenes.
+
+**Writes**
+- A byte-format Parameter Change `F0 43 10 3E 07 00 aH aL dH dL F7` sets any
+  address.
+- 48 changed bytes were restored this way and read back equal.
+
+**Address map so far** (from the factory CC table, `~/aw2816/awccmap.py`):
+
+| Address | Parameter | Values |
+|---|---|---|
+| 0–15 | scene title | ASCII |
+| 33–40 | input 1–8 fader | 0–127 (CC value = byte) |
+| 41–56 | presumably monitor 1–16 faders | not yet tested |
+| 57, 58 | return 1, 2 fader | 0–127 |
+| 59 | ST OUT fader | 0–127 |
+| 60–65 | AUX 1–6 master | 0–127 |
+| 66–73 | BUS 1–8 master | 0–127 |
+| 74 + 6·(n−1) + (k−1) | input n send to AUX k (AUX 5 measured: 78, 84 … 120) | 0–127 |
+| 263 bit n−1 | input n ON | a CC cleared each bit (CC value 100); polarity to confirm |
+| 267 bits 4, 5, 6 | return 1 ON, return 2 ON, ST OUT ON | the CC set bits 4 and 5 and cleared bit 6: polarity to confirm |
+| 356–363 | input 1–8 pan | 0–32, 16 = centre; pairs stored 0/32 |
+| 380–383 | return 1 L/R, return 2 L/R pan | 0–32 |
+| 384 | ST OUT balance | 0–32 |
+
+**Guided session (same day):** the full map so far is in [`address-map.json`](address-map.json): mixer, EQ, dynamics, delay, routing, AUX switches, patching (input source 24 = SLOT 1, slot outputs from 1366) and effect 1. With TX on, the AW2816 sends bit, 7-bit and byte parameter changes and function calls by itself. Bytes get lost when it sends while it's answering requests.
+
+**Next**
+- For EQ, dynamics, delay, routing, patching and effects:
+  - turn on PARAMETER CHANGE TX and run `awwatch.py` while one control at a
+    time is moved;
+  - or load mapping CTL tables by bulk dump and restore the saved table
+    afterwards.
+
 ## Sources
 
 - AW2816 Owner's Manual E1:

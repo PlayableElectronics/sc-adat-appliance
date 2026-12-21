@@ -457,6 +457,7 @@ class PanelLogTests(unittest.TestCase):
         self.assertEqual(awpanel.describe(('bit', 917, 3, 1))[:2], ('in4 dynamics', 'on'))
         self.assertEqual(awpanel.describe(('bit', 298 + 2, 5, 0))[:2], ('in3 AUX6 send', 'off'))
         self.assertEqual(awpanel.describe(('byte', 1182, 1))[:2], ('fx1 bypass', 'on'))
+        self.assertEqual(awpanel.describe(('bit', 1304, 0, 0))[:2], ('pair in1-in2', 'unpaired'))
 
     def test_bursts_merge(self):
         import awpanel

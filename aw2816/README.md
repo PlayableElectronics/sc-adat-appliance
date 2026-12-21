@@ -119,6 +119,50 @@ The Rustel build needs the `osc` feature for the setup message (`--features devi
 The score helpers (`awSetup`, `fader`, `throws`, `feedback`, `pan`) live with the music, in the prelude of the scores that
 use them.
 
+### Panel move log
+
+`awbridge.py` logs what is done on the AW's panel while it runs, named and timed, to
+`~/.local/state/aw2816/moves.log` (`--moves FILE`). It also shows the moves in its own output, as `panel:` lines:
+
+```
+--- play started 2026-12-21 23:20:05
+bar 37 beat 2.50 .. bar 38 beat 1.00       in3 (clap) AUX6 send           -12.0 dB -> off
+bar 41 beat 1.00                           in3 (clap) ON                  off
+```
+
+- **Position:** the song position comes from Rustel's MIDI clock. Outside a play, the line shows the clock time.
+  Moves that arrive while a setup is applied are marked `during setup`.
+- **Part names:** they come from the setup (`names`, which `awSetup` fills in from `parts`).
+- **Merging:** a fader or knob burst becomes one line, first and last value. Its first value is the first step the
+  AW reported, so it can be one step past where the control was. Switches are logged once per change.
+- **Only your hands:** values sent over MIDI, by a score or a setup, are not echoed by the AW, so the log holds
+  only what was done at the desk.
+- **With a take:** `run-aw.sh --rec FILE.wav` saves the take's moves as `FILE.moves.txt`.
+
+Checked 2026-12-21 at the desk: input 3 fader, ON and AUX 5/6 sends were logged as made, including a move on the
+wrong AUX that was then corrected.
+
+### Undo
+
+```sh
+./lab aw undo            # the last panel move
+./lab aw undo 3          # the last three
+./lab aw undo play       # everything done on the panel during the last play
+./lab aw undo 3 --list   # show what would be undone, change nothing
+```
+
+- **Shadow copy:** the bridge keeps a copy of the AW's edit buffer. It reads it at start and after each setup, then
+  follows every move it forwards and every move the panel reports. So each logged move has its exact bytes from
+  before, and the log line shows the true starting value.
+- **Journal:** the moves are kept in `~/.local/state/aw2816/undo.jsonl`. Undo writes the old bytes back, checked.
+- **Safety:** a move whose control has changed since (by a later move, or by the score) is skipped and reported,
+  not overwritten.
+- **Without a bridge:** `./lab aw undo` goes through the running bridge over OSC (`/aw/undo`, UDP 57140). When no
+  bridge runs, it opens the AW itself and compares with the values it reads.
+
+Checked 2026-12-21 at the desk: an input 3 fader pull, AUX 6 send move and ON press, undone one at a time; the desk
+then matched the test-song snapshot byte for byte.
+
 ### Group bus processing
 
 Each part of a score reaches its own AW input strip, so that strip's EQ and dynamics process the whole group. A

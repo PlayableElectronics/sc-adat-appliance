@@ -40,9 +40,9 @@
   {
    "addr": 41,
    "len": 16,
-   "name": "monitor 1-16 fader",
+   "name": "monitor 1-16 fader (channel curve)",
    "range": "0-127",
-   "evidence": "guided (41 measured), rest inferred"
+   "evidence": "camera: monitor 16 VIEW shows -19.5 dB at raw 36 (2026-12-21)"
   },
   {
    "addr": 57,
@@ -77,13 +77,18 @@
    "stride": 6,
    "name": "AUX k send level, channel n: 74 + 6*(n-1) + (k-1)",
    "range": "0-127",
-   "evidence": "cc (AUX 5, inputs 1-8); monitors/returns in the 26-channel order inferred"
+   "evidence": "cc (AUX 5, inputs 1-8); monitors/returns in the 26-channel order confirmed by camera (monitor 16 AUX 5 at 216, return 1 AUX 1 at 218 show -19.5 dB at raw 36, 2026-12-21)"
   },
   {
    "addr": 263,
    "len": 1,
    "name": "input 1-8 ON (bit n-1; 1 = ON, factory 255)",
    "evidence": "cc: CC41=127 sets, =0 clears, repeatable"
+  },
+  {
+   "addr": 264,
+   "name": "monitor 9-16 ON, bit n-9 (1 = ON); monitor 1-8 ON at 265, bit n-1",
+   "evidence": "ON keys on the monitor layers changed only these bits (2026-12-21)"
   },
   {
    "addr": 267,
@@ -182,8 +187,8 @@
   {
    "addr": 922,
    "stride": 8,
-   "name": "dynamics block per input (8 bytes): +0 key-in<<4 (SELF POST, SELF PRE, AUX1, AUX2, LEFT POST, LEFT PRE) | ST link (0 off, 4 both, 5 L, 6 R?), +1 type (0 COMP, 1 GATE, 2 DUCKING, 3 EXPAND, 5 COMPANDER S), +2 threshold (signed dB), +3 attack ms, +4 comp out gain (0.5 dB) / gate+duck range (signed dB), +5 comp release / gate hold (index), +6 comp ratio index / gate decay (index), +7 knee",
-   "evidence": "camera: Dyn. Edit page vs presets 1,2,3,13,34,35,36 and written key-in/link values (2026-12-21)"
+   "name": "dynamics block per input (8 bytes): +0 key-in<<4 (SELF POST, SELF PRE, AUX1, AUX2, LEFT POST, LEFT PRE) | ST link (0 off, 4 both, 5 L, 6 R?), +1 type (0 COMP, 1 GATE, 2 DUCKING, 3 EXPAND, 5 COMPANDER S), +2 threshold (signed dB), +3 attack ms, +4 comp out gain (0.5 dB) / gate+duck range (signed dB), +5 comp release / gate hold (index), +6 comp ratio index / gate decay (index), +7 knee; COMPANDER H/S: +4 WIDTH (dB = raw + 1), +7 out gain (0..-18 dB, negative 0.5 dB steps)",
+   "evidence": "camera: Dyn. Edit page vs presets 1,2,3,13,34,35,36 and written key-in/link values (2026-12-21); camera: link 5/6 = L/R, preset 004 CPH reads type 4, compander width and out gain (2026-12-21)"
   },
   {
    "addr": 1122,
@@ -305,8 +310,8 @@
   {
    "addr": 1376,
    "len": 54,
-   "name": "UNKNOWN: 27 pairs, default [2,16]; first byte accepts 0-3, second refuses 5; nothing visible on VIEW",
-   "evidence": "probe"
+   "name": "inert per-channel pair (27, channel order): mode 0-7 and a source code (accepts 16-33, 36-39), default [2,16]; no change on PATCH/VIEW pages and no audible effect for any mode",
+   "evidence": "probe; camera; tone test 2026-12-21"
   }
  ],
  "messages_seen_from_aw2816": [
@@ -1126,6 +1131,6 @@
    5.8,
    6.0
   ],
-  "note": "raw 0-127 -> dB as shown on the VIEW page (index 0 = -inf). Measured on input 1 by camera sweep; assumed to hold for every 0-127 fader/send/master. Raw 34 shows '-20' (taken as -20.5)."
+  "note": "raw 0-127 -> dB as shown on the VIEW page (index 0 = -inf). Measured on input 1 by camera sweep; holds for channel faders and sends; master faders (stereo, AUX, bus) follow MASTER_DB in aw2816/awlib.py. Raw 34 shows '-20' (taken as -20.5)."
  }
 }

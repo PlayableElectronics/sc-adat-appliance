@@ -150,7 +150,7 @@ class Controls(unittest.TestCase):
         self.assertTrue(m.on('rtn2', True)); self.assertEqual(fake.mem[267], 1 << 5)
         self.assertEqual(m.pan('in1', -8), -8); self.assertEqual(fake.mem[356], 8)
         with self.assertRaises(AWError): m.pan('in1', 20)
-        with self.assertRaises(AWError): m.on('mon1', True)
+        with self.assertRaises(AWError): m.on('bus1', True)          # monitors are mapped now; buses have no ON
 
     def test_send_route_groups_fade(self):
         fake, m = mixer()
@@ -277,6 +277,35 @@ class Osc(unittest.TestCase):
         got = [awosc.osc_decode(self.cli.recvfrom(4096)[0])[0] for _ in range(2)]
         self.assertEqual(got, [('/aw/changed', [33, 101]), ('/aw/fader', ['in1', 0.0])])
 
+    def test_feedback_bits_ccs_and_raw(self):
+        """The exact messages the AW sent for ON keys (2026-12-21), a pan CC and something unknown."""
+        self.call('/aw/subscribe')
+        msgs = [bytes.fromhex('f0 43 10 3e 07 40 02 09 00 01 f7'),     # monitor 1+2 (paired) OFF
+                bytes.fromhex('f0 43 10 3e 07 40 02 08 08 f7'),        # monitor 9 ON
+                bytes.fromhex('b0 29 7f'),                             # input 1 ON by CC 41
+                bytes.fromhex('b0 44 00'),                             # input 5 pan to L16 by CC 68
+                bytes.fromhex('b0 17 7f'),                             # stereo master to the top by CC 23
+                bytes.fromhex('f0 43 10 3e 07 10 00 21 05 f7')]        # a format we haven't seen yet
+        self.b.feedback(msgs)
+        got = []
+        while True:
+            try: got.append(awosc.osc_decode(self.cli.recvfrom(4096)[0])[0])
+            except socket.timeout: break
+            self.cli.settimeout(0.2)
+        self.assertEqual(got, [
+            ('/aw/bit', [265, 0, 0]), ('/aw/on', ['mon1', 0]), ('/aw/bit', [265, 1, 0]), ('/aw/on', ['mon2', 0]),
+            ('/aw/bit', [264, 0, 1]), ('/aw/on', ['mon9', 1]),
+            ('/aw/bit', [263, 0, 1]), ('/aw/on', ['in1', 1]),
+            ('/aw/changed', [360, 0]), ('/aw/pan', ['in5', -16]),
+            ('/aw/changed', [59, 127]), ('/aw/fader', ['st', 0.0]),
+            ('/aw/raw', ['f0 43 10 3e 07 10 00 21 05 f7'])])
+
+    def test_decode_tx_cc_scaling(self):
+        # pan CCs measured against memory: 0 -> 0 (L16), 63/64/65 -> 16, 126/127 -> 32
+        self.assertEqual([awlib.decode_tx(bytes([0xB0, 68, v]))[0][2] for v in (0, 64, 127)], [0, 16, 32])
+        self.assertEqual(awlib.decode_tx(bytes([0xB0, 45, 0])), [('bit', 263, 4, 0)])
+        self.assertIsNone(awlib.decode_tx(bytes([0xB1, 1, 0])))                 # another MIDI channel
+
 
 class Dynamics(unittest.TestCase):
     def test_presets_as_photographed(self):
@@ -296,6 +325,23 @@ class Dynamics(unittest.TestCase):
         self.assertEqual(fake.mem[930:938], [0x40, 0, 238, 0, 0, 18, 5, 2])
         self.assertEqual((d['key'], d['link'], d['ratio'], d['release']), ('LEFT POST', 'OFF', 2.0, 101))
         with self.assertRaises(AWError): m.dyn('in2', threshold=-60)
+
+    def test_compander_width_and_gain(self):
+        fake, m = mixer()
+        fake.mem[938:946] = [0, 5, 248, 11, 9, 21, 4, 30]          # input 3 as photographed: COMPANDER S
+        d = m.dyn('in3')
+        self.assertEqual((d['type'], d['threshold'], d['attack'], d['ratio'], d['release'], d['width'], d['gain']),
+                         ('COMPANDER S', -8, 11, 1.7, 117, 10, -15.0))
+        d = m.dyn('in3', width=20, gain=-3)
+        self.assertEqual((d['width'], d['gain'], fake.mem[942], fake.mem[945]), (20, -3.0, 19, 6))
+        with self.assertRaises(AWError): m.dyn('in3', gain=3)
+
+    def test_monitor_on_and_fader(self):
+        fake, m = mixer()
+        fake.mem[264] = fake.mem[265] = 255
+        self.assertFalse(m.on('mon3', False)); self.assertEqual(fake.mem[265], 251)
+        self.assertFalse(m.on('mon16', False)); self.assertEqual(fake.mem[264], 127)
+        self.assertEqual(m.fader('mon16', raw=36)['db'], -19.5); self.assertEqual(fake.mem[56], 36)
 
     def test_fx_bypass(self):
         fake, m = mixer()

@@ -15,8 +15,9 @@ the resulting value, on the same path, to the sender. Errors come back as /aw/er
   /aw/fx/load i:fx s|i:program               /aw/fx/param i:fx s:name [f|s:value]
   /aw/fx/bypass i:fx [i:0/1]
   /aw/scene/recall i:n                       /aw/key s:KEY ...
-  /aw/subscribe [i:port]                     panel changes -> /aw/changed i:addr i:value
-                                             (fader changes also -> /aw/fader s:ch f:dB)
+  /aw/subscribe [i:port]                     panel changes -> /aw/changed i:addr i:value, /aw/bit i:addr i:bit i:0/1
+                                             readable too: /aw/fader s:ch f:dB, /aw/on s:ch i:0/1, /aw/pan s:in i:-16..16
+                                             anything not decoded -> /aw/raw s:hex
 Bursts are coalesced: only the newest value per control is written.
 """
 import argparse, json, os, select, socket, struct, sys, time
@@ -164,19 +165,27 @@ class Bridge:
         return keep
 
     def feedback(self, msgs):
-        """Forward the AW's own Parameter Change messages (panel moves) to subscribers."""
+        """Forward the AW's own reports of panel moves (Parameter Changes and CCs) to subscribers."""
         if not self.subscribers: return
-        ch = self.m.aw.ch
+        out = []
         for msg in msgs:
-            if len(msg) >= 11 and msg[:6] == bytes([0xF0, 0x43, 0x10 | ch, 0x3E, 0x07, 0x00]):
-                a = msg[6] << 7 | msg[7]
-                vals = [msg[8 + 2 * i] << 4 | msg[9 + 2 * i] for i in range((len(msg) - 9) // 2)]
-                for i, v in enumerate(vals):
-                    for s in list(self.subscribers):
-                        self.reply(s, '/aw/changed', a + i, v)
-                        if a + i in FADER_ADDRS:
-                            db = awlib.master_to_db(v) if a + i >= 59 else awlib.fader_to_db(v)
-                            self.reply(s, '/aw/fader', FADER_ADDRS[a + i], float('-inf') if db is None else float(db))
+            changes = awlib.decode_tx(msg, self.m.aw.ch)
+            if changes is None:
+                out.append(('/aw/raw', msg.hex(' '))); continue
+            for c in changes:
+                if c[0] == 'bit':
+                    _, a, b, v = c
+                    out.append(('/aw/bit', a, b, v))
+                    if (a, b) in awlib.ON_BITS: out.append(('/aw/on', awlib.ON_BITS[(a, b)], v))
+                    continue
+                _, a, v = c
+                out.append(('/aw/changed', a, v))
+                if a in FADER_ADDRS:
+                    db = awlib.master_to_db(v) if a >= 59 else awlib.fader_to_db(v)
+                    out.append(('/aw/fader', FADER_ADDRS[a], float('-inf') if db is None else float(db)))
+                if 356 <= a < 364: out.append(('/aw/pan', 'in%d' % (a - 355), v - 16))
+        for s in list(self.subscribers):
+            for m in out: self.reply(s, *m)
 
     def serve(self, stop=lambda: False):
         while not stop():

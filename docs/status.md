@@ -69,6 +69,7 @@ The near-term items are:
 |---|---|
 | 2026-12-21 | AW2816 measured address map (camera + MIDI); control library, `./lab aw` CLI and OSC bridge |
 | 2026-12-21 | AW2816 driven from a Rustel score: `awbridge.py` (CC moves within ~2 ms of the audio, checked setup over OSC) |
+| 2026-12-21 | AW2816 map finished (bus masters, monitor ON, compander, effect details by camera); panel moves come back over OSC (CC, bit and byte formats decoded) |
 | 2026-12-14 | Portable performance ecosystem direction; PicoCalc sclang terminal plan |
 | 2026-12-10 | Knowledge base restructure; studio hardware inventory |
 | 2026-12-01 | Rustel native JACK backend, eight outputs, Csound segfault fix |

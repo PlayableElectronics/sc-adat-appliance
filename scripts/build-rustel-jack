@@ -20,7 +20,7 @@ for patch_file in "$patch_dir"/[0-9][0-9][0-9][0-9]-*.patch; do
   git -C "$source_dir" apply "$patch_file"
 done
 cargo build --release -p rustel --no-default-features \
-  --features device-audio,studio,jack-backend \
+  --features device-audio,studio,jack-backend,midi,osc \
   --manifest-path "$source_dir/Cargo.toml"
 
 echo "$source_dir/target/release/rustel"

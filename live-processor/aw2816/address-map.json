@@ -94,8 +94,8 @@
   {
    "addr": 272,
    "len": 26,
-   "name": "AUX send POST, one byte per channel (26 order), bit k-1 = AUX k",
-   "evidence": "guided (input 1, monitor 1, monitor 9, return 1)"
+   "name": "AUX send PRE (set = pre-fader), one byte per channel (26 order), bit k-1 = AUX k",
+   "evidence": "guided (input 1, monitor 1, monitor 9, return 1); polarity measured 2026-12-21: bit set -> AUX 1 carries input 1 with its fader down (slot out = AUX1 -> RME)"
   },
   {
    "addr": 298,
@@ -182,8 +182,8 @@
   {
    "addr": 922,
    "stride": 8,
-   "name": "dynamics block per channel: +0 key-in, +2 threshold (signed), +3 attack, +4 gain, +5 release, +6 ratio, +7 type or knee",
-   "evidence": "guided (inputs 1-3)"
+   "name": "dynamics block per input (8 bytes): +0 key-in<<4 (SELF POST, SELF PRE, AUX1, AUX2, LEFT POST, LEFT PRE) | ST link (0 off, 4 both, 5 L, 6 R?), +1 type (0 COMP, 1 GATE, 2 DUCKING, 3 EXPAND, 5 COMPANDER S), +2 threshold (signed dB), +3 attack ms, +4 comp out gain (0.5 dB) / gate+duck range (signed dB), +5 comp release / gate hold (index), +6 comp ratio index / gate decay (index), +7 knee",
+   "evidence": "camera: Dyn. Edit page vs presets 1,2,3,13,34,35,36 and written key-in/link values (2026-12-21)"
   },
   {
    "addr": 1122,

@@ -41,6 +41,23 @@ writes to the mixer.
 ./lab aw snapshot before.json ; ./lab aw restore before.json
 ```
 
+## Dynamics and sidechain
+
+`Mixer.dyn_lib(ch, preset)` recalls a dynamics library program (the type changes only this way). `Mixer.dyn(ch, ...)`
+then sets key-in, stereo link and parameters in real units. All of this was checked on the Dyn. Edit screen
+through the webcam.
+
+- Key-in: `SELF POST`, `SELF PRE`, `AUX1`, `AUX2`, `LEFT POST`, `LEFT PRE`. `LEFT` means the channel to the left,
+  e.g. a kick on input 1 can key a bass on input 2.
+- The AW takes the AUX key **after** the AUX master, although the manual says before. With the master down,
+  nothing triggers.
+- Recalling a program keeps the channel's key-in. Unlinking a stereo pair resets the even channel to the
+  program's values, so unlink first and then set the values.
+- The AUX send "POST" byte is really a PRE bit: when it's set, the send is pre-fader (measured). `send(post=...)`
+  handles this for you.
+- The AW's ducking can't be used for tempo-tight pumping: its release can't be timed to the beat, and it sounded
+  like an off-beat tremolo. Event-timed ducking in Rustel (`duckorbit`) works better.
+
 ## OSC
 
 Every path answers the sender with the resulting value. A message without a value is a query. Errors come

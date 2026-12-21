@@ -173,7 +173,7 @@ class Bridge:
                     for s in list(self.subscribers):
                         self.reply(s, '/aw/changed', a + i, v)
                         if a + i in FADER_ADDRS:
-                            db = awlib.fader_to_db(v)
+                            db = awlib.master_to_db(v) if a + i >= 59 else awlib.fader_to_db(v)
                             self.reply(s, '/aw/fader', FADER_ADDRS[a + i], float('-inf') if db is None else float(db))
 
     def serve(self, stop=lambda: False):

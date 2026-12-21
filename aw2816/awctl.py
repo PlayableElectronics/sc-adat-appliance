@@ -58,7 +58,7 @@ def run(m, a):
     if c in ('phase', 'eqon', 'dynon', 'delayon'):
         f = {'phase': m.phase, 'eqon': m.eq_on, 'dynon': m.dyn_on, 'delayon': m.delay_on}[c]
         return f(a.ch, onoff(a.state))
-    if c == 'eq': return m.eq(a.ch, a.band, q=a.q, f=a.f, gain_db=a.gain)
+    if c == 'eq': return m.eq(a.ch, a.band, f=a.f, q=a.q, gain_db=a.gain, type=a.type, filt=a.filt)
     if c == 'fade': return m.fade(a.ch, a.seconds)
     if c == 'group': return m.group(a.ch, a.kind, a.letter)
     if c == 'insrc': return m.input_source(a.n, a.src)
@@ -126,7 +126,9 @@ def parser():
     for name in ('phase', 'eqon', 'dynon', 'delayon'):
         q = s.add_parser(name); q.add_argument('ch'); q.add_argument('state', nargs='?')
     q = s.add_parser('eq'); q.add_argument('ch'); q.add_argument('band', choices=['low', 'lmid', 'hmid', 'high'])
-    q.add_argument('--q', type=int); q.add_argument('--f', type=int); q.add_argument('--gain', type=float)
+    q.add_argument('--q', type=float, help='10 .. 0.1'); q.add_argument('--f', type=float, help='Hz')
+    q.add_argument('--gain', type=float, help='dB'); q.add_argument('--type', help='low: PEAK/L.SHELF/HPF, high: PEAK/H.SHELF/LPF')
+    q.add_argument('--on', dest='filt', action='store_true', default=None); q.add_argument('--off', dest='filt', action='store_false')
     q = s.add_parser('fade'); q.add_argument('ch'); q.add_argument('seconds', nargs='?', type=float)
     q = s.add_parser('group'); q.add_argument('ch'); q.add_argument('kind', choices=['fader', 'mute'])
     q.add_argument('letter', nargs='?')

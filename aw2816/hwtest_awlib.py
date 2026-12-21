@@ -26,7 +26,7 @@ class Hardware(unittest.TestCase):
         m = self.m
         self.assertEqual(m.fader('in2', db=-10)['raw'], 57)
         self.assertEqual(m.fader('st', db=-20)['db'], -20.0)
-        self.assertEqual(m.fader('aux5', db=0)['raw'], 101)
+        self.assertEqual(m.fader('aux5', db=0)['raw'], 127)          # master curve: 0 dB is the top
         self.assertFalse(m.on('in3', False)); self.assertTrue(m.on('in3', True))
         self.assertEqual(m.pan('in2', 5), 5)
         r = m.send('in2', 6, db=-12, on=True, post=False)
@@ -37,6 +37,8 @@ class Hardware(unittest.TestCase):
         self.assertTrue(m.route('in2', 'bus7', True)); self.assertFalse(m.route('in2', 'bus7', False))
         self.assertTrue(m.phase('in4', True))
         self.assertEqual(m.eq('in2', 'hmid', gain_db=4.5)['gain_db'], 4.5)
+        self.assertEqual(m.eq('in2', 'lmid', f=1000, q=0.7)['f'], 1000.0)
+        self.assertEqual(m.eq('in2', 'low', type='HPF', f=80, filt=True)['type'], 'HPF')
         self.assertEqual(m.fade('in2', 1.5), 1.5)
         self.assertEqual(m.group('in5', 'fader', 'C'), 'C')
         self.assertEqual(m.group('in5', 'mute', 'H'), 'H')

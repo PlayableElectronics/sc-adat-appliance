@@ -144,7 +144,7 @@ class Controls(unittest.TestCase):
         self.assertEqual(m.fader('in3', db=-10)['raw'], 57)
         self.assertEqual(fake.mem[35], 57)
         self.assertEqual(m.fader('st', db=0)['db'], 0.0)
-        self.assertEqual(fake.mem[59], 101)
+        self.assertEqual(fake.mem[59], 127)     # master curve: 0 dB is the top (measured)
         self.assertEqual(m.fader('bus2', raw=0)['db'], None)
         self.assertFalse(m.on('in2', False)); self.assertEqual(fake.mem[263], 0xFD)
         self.assertTrue(m.on('rtn2', True)); self.assertEqual(fake.mem[267], 1 << 5)
@@ -295,6 +295,13 @@ class Dynamics(unittest.TestCase):
         self.assertEqual((d['key'], d['link'], d['ratio'], d['release']), ('LEFT POST', 'OFF', 2.0, 101))
         with self.assertRaises(AWError): m.dyn('in2', threshold=-60)
 
+    def test_restore_recalls_dynamics_type(self):
+        fake, m = mixer()
+        snap = list(fake.mem); snap[922 + 8 * 2 + 1] = 2           # input 3 was DUCKING
+        m.aw.restore(snap)
+        self.assertEqual(fake.mem[939], 2)
+        self.assertIn((2, 34, 2), fake.functions)
+
     def test_send_pre_polarity(self):
         fake, m = mixer()
         m.send('in1', 1, post=False)                             # pre-fader = bit set (measured)
@@ -302,6 +309,26 @@ class Dynamics(unittest.TestCase):
         self.assertFalse(m.send('in1', 1)['post'])
         m.send('in1', 1, post=True)
         self.assertEqual(fake.mem[272] & 1, 0)
+
+
+class Eq(unittest.TestCase):
+    def test_as_photographed(self):
+        fake, m = mixer()
+        fake.mem[516:532] = [0, 124, 255, 5, 23, 72, 0, 0, 23, 96, 0, 0, 40, 112, 0, 3]   # input 3, test song
+        self.assertEqual(m.eq('in3', 'low'), {'type': 'HPF', 'f': 20158.7, 'on': False})
+        self.assertEqual(m.eq('in3', 'lmid'), {'type': 'PEAK', 'f': 1000.0, 'gain_db': 0.0, 'q': 0.7})
+        self.assertEqual(m.eq('in3', 'high'), {'type': 'H.SHELF', 'f': 10079.4, 'gain_db': 0.0})
+        self.assertEqual([awlib.eq_f_raw(x) for x in (16, 21, 281, 4000, 8980, 16900)], [0, 5, 50, 96, 110, 121])
+
+    def test_write(self):
+        fake, m = mixer()
+        d = m.eq('in3', 'low', type='HPF', f=80, filt=True)
+        self.assertEqual((d['type'], d['on'], fake.mem[517]), ('HPF', True, awlib.eq_f_raw(80)))
+        d = m.eq('in3', 'hmid', f=2500, q=1.4, gain_db=-4.5)
+        self.assertEqual(d, {'type': 'PEAK', 'f': round(1000 * 2 ** ((awlib.eq_f_raw(2500) - 72) / 12), 1), 'gain_db': -4.5, 'q': 1.4})
+        with self.assertRaises(AWError): m.eq('in3', 'lmid', f=25000)
+        with self.assertRaises(AWError): m.eq('in3', 'lmid', gain_db=18.5)
+        with self.assertRaises(AWError): m.eq('in3', 'lmid', type='HPF')
 
 
 if __name__ == '__main__':

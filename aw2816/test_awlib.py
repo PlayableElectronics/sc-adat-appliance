@@ -670,6 +670,26 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(AWError): awbridge.apply_setup(m, {'inputs': {'9': {}}})
         with self.assertRaises(AWError): awbridge.setup_commands({'cmds': [['/aw/nope']]})
 
+    def test_setup_batch_writes_only_changes(self):
+        import awbridge
+        fake, m = mixer()
+        base = {k: v for k, v in self.SPEC.items() if k != 'fx'}  # an effect load resets its parameters: they go again
+        awbridge.apply_setup(m, base)
+        before = fake.writes
+        awbridge.apply_setup(m, base)                            # the same setup again: nothing differs
+        self.assertEqual(fake.writes, before)
+        spec = dict(base, returns={'rtn1': 3})                   # one value differs: one write
+        awbridge.apply_setup(m, spec)
+        self.assertEqual(fake.writes, before + 1)
+
+    def test_batch_reports_refused_values(self):
+        fake, m = mixer()
+        m.aw.begin_batch()
+        m.aw.write(33, [200])                                     # out of range: the AW keeps the old value
+        self.assertEqual(m.aw.read(33, 1), [200])                 # the batch's copy has it...
+        with self.assertRaises(AWError): m.aw.end_batch()         # ...the check at the end finds the refusal
+        self.assertIsNone(m.aw._cache)
+
     def test_setup_eq_and_dynamics(self):
         import awbridge
         fake, m = mixer()

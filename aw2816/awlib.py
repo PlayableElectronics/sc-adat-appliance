@@ -453,8 +453,33 @@ class AW:
         self.events.extend(got)
         return got
 
+    # --- batches: a setup reads the edit buffer once, writes only what differs, and checks it all at the end
+    _cache = None
+
+    def begin_batch(self):
+        """Until end_batch: reads come from one snapshot, writes go out only when the value differs and unchecked
+        (one round trip each saved), AW functions refresh the snapshot. end_batch reads it all back and raises on any
+        byte the AW refused."""
+        self._cache = self._read_real(0, EDIT_SIZE); self._expect = {}
+
+    def end_batch(self):
+        if self._cache is None: return 0
+        expect, self._cache = self._expect, None
+        now = self.snapshot()
+        bad = sorted(a for a, v in expect.items() if now[a] != v)
+        if bad:
+            raise AWError('AW2816 refused values at %s: wrote %s, reads %s' % (
+                bad[:8], [expect[a] for a in bad[:8]], [now[a] for a in bad[:8]]))
+        return len(expect)
+
     # --- edit buffer
     def read(self, addr, n):
+        if self._cache is not None:
+            if addr < 0 or addr + n > EDIT_SIZE: raise AWError('read outside the edit buffer: %d+%d' % (addr, n))
+            return list(self._cache[addr:addr + n])
+        return self._read_real(addr, n)
+
+    def _read_real(self, addr, n):
         out = []
         while n > 0:
             k = min(n, 120)
@@ -481,6 +506,10 @@ class AW:
         """Write bytes in ONE message (2-byte effect params must not be split). verify -> read back."""
         values = [int(v) & 0xFF for v in values]
         if addr < 0 or addr + len(values) > EDIT_SIZE: raise AWError('write outside the edit buffer')
+        if self._cache is not None:
+            if self._cache[addr:addr + len(values)] == values: return      # already so: nothing to send
+            for i, v in enumerate(values): self._cache[addr + i] = v; self._expect[addr + i] = v
+            verify = False                                                  # end_batch checks it
         msg = self._pc_head(0x10) + [0x00, addr >> 7, addr & 0x7F]
         for v in values: msg += [v >> 4, v & 15]
         self.send(msg + [0xF7])
@@ -498,7 +527,7 @@ class AW:
         if nv != v: self.write(addr, [nv], verify=verify)
 
     def snapshot(self):
-        return self.read(0, EDIT_SIZE)
+        return self._read_real(0, EDIT_SIZE)
 
     def restore(self, snap, verify=True):
         """Write back only the bytes that differ, in even-aligned 32-byte blocks."""
@@ -547,9 +576,16 @@ class AW:
 
     def function(self, fn, number, ch):
         self.send(self._pc_head(0x10) + [0x02, fn, number, ch, 0xF7]); time.sleep(0.3)
+        self._refresh()
+
+    def _refresh(self):
+        """in a batch, after the AW changed its own memory (a function, a scene recall): read it again"""
+        if self._cache is None: return
+        self._cache = self._read_real(0, EDIT_SIZE)
+        for a in [a for a, v in self._expect.items() if self._cache[a] != v]: del self._expect[a]
 
     def program_change(self, n):
-        self.send([0xC0 | self.ch, n])
+        self.send([0xC0 | self.ch, n]); self._refresh()
 
 
 # ---------------------------------------------------------------- named controls

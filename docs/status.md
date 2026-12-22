@@ -83,6 +83,7 @@ The near-term items are:
 | 2026-12-21 | Panel move log and undo: awbridge.py logs every AW panel move, named and timed by bar; `./lab aw undo [N\|play]` takes moves back |
 | 2026-12-22 | AW effect returns routed to buses (348/349), live tweaks through the bridge; tape prints to a 4-track from OMNI OUT 1-4 |
 | 2026-12-22 | Rustel follows the AW2816 recorder: the AW's MIDI clock passes through `awbridge.py` to "AW Surface", Rustel patch 0006 follows its position from Start; MMC transport and recorder inputs as live tweaks. Record pass and overdub pass line up within 1.7 ms |
+| 2026-12-22 | AW2816 track channels from a score: dynamics (922 + 8 x index), EQ/DYN ON (479/917 + 1 for mon9-16, + 2 for mon1-8), pans (356 + index), track pairs (1306); setups with `tracks` and `recin`, dry recording inputs, lanes on MIDI ch 15. First 16-track piece (rick-16) |
 | 2026-12-22 | `rustel-jack-start`/`-studio` start JACK realtime (`-R -P70`, was `-r`): a full 4-minute print went from 1-4 xruns to none |
 | 2026-12-21 | Group bus processing from the score: EQ and dynamics per AW strip through `awSetup` (stereo pairs share a dynamics type) |
 | 2026-12-21 | `./lab rec`: segmented session recorder on the host JACK (Rustel + AW) |

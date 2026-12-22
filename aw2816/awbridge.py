@@ -67,6 +67,22 @@ def extra(aw, cc, v):
     return None, None
 
 
+def extra_mon(aw, cc, v):
+    """A channel-15 CC for the monitor (track) channels mon1-16, as (bytes for the AW, description), or (None, None).
+    CC n fader, 20+n AUX 5 send, 40+n AUX 6 send (dB scale as on channel 16), 60+n pan (0..127 = L16..R16)."""
+    n, kind = (cc - 1) % 20 + 1, (cc - 1) // 20
+    if not 1 <= n <= 16 or kind > 3: return None, None
+    i = 7 + n                                            # the 26-channel index (mon1 = 8)
+    if kind == 3:
+        p = round(v / 127 * 32) - 16
+        return pc(aw, 356 + i, [p + 16]), 'pan mon%d %+d' % (n, p)
+    db = None if v == 0 else v / 2 - 57
+    raw = 0 if db is None else db_to_fader(db)
+    label = 'off' if db is None else '%+.1f dB' % db
+    if kind == 0: return pc(aw, 41 + n - 1, [raw]), 'fader mon%d %s' % (n, label)
+    return pc(aw, 74 + 6 * i + 3 + kind, [raw]), 'aux%d mon%d %s' % (4 + kind, n, label)
+
+
 EQ_KEYS = ('type', 'f', 'q', 'gain_db', 'filt')        # in the order they are written (type first: it decides the rest)
 DYN_KEYS = ('key', 'link', 'threshold', 'attack', 'release', 'ratio', 'knee', 'width', 'gain', 'range', 'hold', 'decay')
 
@@ -98,18 +114,34 @@ def strip_commands(c, eq=None, dyn=None):
 
 
 def dyn_types(spec):
-    """{'in1': 'GATE', ...}: the dynamics type each input asks for."""
-    return {'in%d' % int(n): str(d['dyn'].get('type', 'COMP')).upper()
-            for n, d in spec.get('inputs', {}).items() if d.get('dyn')}
+    """{'in1': 'GATE', 'mon9': 'COMP', ...}: the dynamics type each input and track channel asks for."""
+    out = {}
+    for key, kind in (('inputs', 'in'), ('tracks', 'mon')):
+        out.update({'%s%d' % (kind, int(n)): str(d['dyn'].get('type', 'COMP')).upper()
+                    for n, d in spec.get(key, {}).items() if d.get('dyn')})
+    return out
+
+
+def send_commands(c, sends, off):
+    cmds, sends = [], {int(a): s for a, s in (sends or {}).items()}
+    for a in range(1, 7):
+        s = sends.get(a)
+        cmds += [['/aw/send', c, a, off if s is None or s.get('db') is None else float(s['db'])],
+                 ['/aw/send/on', c, a, int(s is not None)]]
+        if s is not None: cmds.append(['/aw/send/post', c, a, int(s.get('post', True))])
+    return cmds
 
 
 def setup_commands(spec):
     """Expand a setup description into awosc.py commands, in a safe order (faders down first)."""
     OFF = -99
     ins = {int(n): d for n, d in spec.get('inputs', {}).items()}
+    trs = {int(n): d for n, d in spec.get('tracks', {}).items()}
     for n in ins:
         if not 1 <= n <= 8: raise AWError('inputs are 1-8')
-    cmds = [['/aw/fader', 'in%d' % n, OFF] for n in sorted(ins)]
+    for n in trs:
+        if not 1 <= n <= 16: raise AWError('tracks are 1-16')
+    cmds = [['/aw/fader', 'in%d' % n, OFF] for n in sorted(ins)] + [['/aw/fader', 'mon%d' % n, OFF] for n in sorted(trs)]
     # dynamics types first: a library recall on one input of a stereo pair loads both, so it would wipe the
     # partner's parameters if they were already written (apply_setup checks the types at the end)
     cmds += [['/aw/dyn/type', c, k] for c, k in sorted(dyn_types(spec).items())]
@@ -118,14 +150,19 @@ def setup_commands(spec):
         if 'src' in d: cmds.append(['/aw/insrc', n, d['src']])
         cmds += strip_commands(c, d.get('eq'), d.get('dyn'))
         cmds += [['/aw/delay/on', c, 0],
-                 ['/aw/pan', c, int(d.get('pan', 0))], ['/aw/route', c, 'st', 1], ['/aw/on', c, 1]]
+                 ['/aw/pan', c, int(d.get('pan', 0))], ['/aw/route', c, 'st', int(d.get('st', True))], ['/aw/on', c, 1]]
         cmds += [['/aw/route', c, 'bus%d' % b, 0] for b in range(1, 9)]
-        sends = {int(a): s for a, s in d.get('sends', {}).items()}
-        for a in range(1, 7):
-            s = sends.get(a)
-            cmds += [['/aw/send', c, a, OFF if s is None or s.get('db') is None else float(s['db'])],
-                     ['/aw/send/on', c, a, int(s is not None)]]
-            if s is not None: cmds.append(['/aw/send/post', c, a, int(s.get('post', True))])
+        cmds += send_commands(c, d.get('sends'), OFF)
+        if d.get('db') is not None: cmds.append(['/aw/fader', c, float(d['db'])])      # else a lane sets it
+    for n, d in sorted(trs.items()):                     # track channels: the recorder's tracks (or, armed, its inputs)
+        c = 'mon%d' % n
+        cmds += strip_commands(c, d.get('eq'), d.get('dyn'))
+        cmds += [['/aw/pan', c, int(d.get('pan', 0))], ['/aw/on', c, 1]]
+        cmds += send_commands(c, d.get('sends'), OFF)
+        if d.get('db') is not None: cmds.append(['/aw/fader', c, float(d['db'])])
+    for tr, src in sorted((int(k), v) for k, v in spec.get('recin', {}).items()):
+        if not 1 <= tr <= 16: raise AWError('recorder tracks are 1-16')
+        cmds.append(['/aw/recin', tr, src])
     for name, db in spec.get('masters', {}).items(): cmds.append(['/aw/fader', name, float(db)])
     for fx, d in sorted(spec.get('fx', {}).items()):
         fx = int(fx)
@@ -145,6 +182,13 @@ def setup_commands(spec):
 def apply_setup(mixer, spec, log=print):
     """Run a setup; every write is read back by the library. Raises AWError on the first failure."""
     cmds = setup_commands(spec)
+    trs = sorted(int(n) for n in spec.get('tracks', {}))
+    if trs:                  # a pair shares one channel's processing: a setup that gives each track its own refuses pairs
+        pairs = mixer.aw.read(awlib.TRACK_PAIRS, 2)
+        paired = [k for k in range(8) if pairs[k // 4] >> (k % 4) & 1 and (2 * k + 1 in trs or 2 * k + 2 in trs)]
+        if paired:
+            raise AWError('track channels %s are paired on the AW: unpair them (Pair page, REC MONI)' %
+                          ', '.join('%d-%d' % (2 * k + 1, 2 * k + 2) for k in paired))
     for c in cmds:
         nkeys, fn = awosc.HANDLERS[c[0]]
         keys, rest = c[1:1 + nkeys], c[1 + nkeys:]
@@ -168,6 +212,7 @@ class Bridge:
             aw.port.on_realtime = surface.seq.send       # they are read (rustel --midi-clock-in 'AW Surface')
         self.moves = moves           # a file: every panel move, named and timed (awpanel.py)
         self.applying = False
+        self.skipped = 0             # memory writes skipped because the AW already held the value
         def panel_line(s):
             self.log('panel: ' + s)
             if self.moves: self.moves.write(s + '\n'); self.moves.flush()
@@ -256,6 +301,14 @@ class Bridge:
         if self.state is None: self.state = new; self.panel.state = new
         else: self.state[:] = new
 
+    def unchanged(self, data):
+        """A memory write (parameter change) of values the AW already holds. Each such write makes the AW hold its MIDI
+        clock back for a moment (measured 2026-12-22: ~20 ms a write, 129 ms for a burst of 31), so they are skipped."""
+        if self.state is None or data[:5] != bytes(self.aw._pc_head(0x10)) or data[5] != 0: return False
+        a, body = data[6] << 7 | data[7], data[8:-1]
+        vals = [body[2 * i] << 4 | body[2 * i + 1] for i in range(len(body) // 2)]
+        return list(self.state[a:a + len(vals)]) == vals
+
     def track(self, data):
         """Follow a message we sent to the AW in self.state."""
         if self.state is None: return
@@ -300,8 +353,10 @@ class Bridge:
     def on_cc(self, ch, cc, v):
         if ch == 0 and cc in FACTORY: data, what = bytes([0xB0 | self.aw.ch, cc, v]), 'cc %d=%d' % (cc, v)
         elif ch == 15: data, what = extra(self.aw, cc, v)
+        elif ch == 14: data, what = extra_mon(self.aw, cc, v)
         else: data, what = None, None
         if data is None: self.refused += 1; return
+        if self.unchanged(data): self.skipped += 1; return
         if self.mode == 'drop': return
         if self.mode == 'waiting': self.buffer.append(data); return
         self.aw.port.send(data); self.track(data); self.forwarded += 1

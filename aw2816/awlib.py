@@ -15,6 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MAP_PATH = os.path.join(HERE, '..', 'live-processor', 'aw2816', 'address-map.json')
 EDIT_SIZE = 1430          # edit buffer 0x0000-0x0595
 PAIRS = 1304              # input pairs: bit k = inputs 2k+1 and 2k+2 (seen in the panel log, 2026-12-21)
+TRACK_PAIRS = 1306        # monitor (track) pairs 1-8: bit k = mon 2k+1 and 2k+2 (Pair page, unpaired by hand and
+                          # diffed, 2026-12-22); 9-16 are likely 1307 (they were unpaired already: unconfirmed)
 SETUP_SIZE = 256
 
 # ---------------------------------------------------------------- tables
@@ -627,10 +629,11 @@ class Mixer:
         return self.aw.get_bit(addr, bit)
 
     def pan(self, name, value=None):
-        """-16 (L16) .. 0 (centre) .. +16 (R16). Inputs 1-8; 'st' sets the stereo balance."""
-        kind, k, _ = channel(name)
-        addr = 356 + k - 1 if kind == 'in' else 384 if kind == 'st' else None
-        if addr is None: raise AWError('pan is mapped for in1-8 and st (balance)')
+        """-16 (L16) .. 0 (centre) .. +16 (R16). Inputs 1-8 and monitors 1-16 (356 + the 26-channel index; a
+        stereo pair sits at L16/R16); 'st' sets the stereo balance."""
+        kind, k, i = channel(name)
+        addr = 356 + i if kind in ('in', 'mon') else 384 if kind == 'st' else None
+        if addr is None: raise AWError('pan is mapped for in1-8, mon1-16 and st (balance)')
         if value is not None:
             v = int(value)
             if not -16 <= v <= 16: raise AWError('pan is -16..16')
@@ -670,21 +673,26 @@ class Mixer:
         if state is not None: self.aw.set_bit(387, k - 1, state)
         return self.aw.get_bit(387, k - 1)
 
-    def _onbit(self, addr, name, state):
+    def _onbit(self, addr, name, state, monitors=False):
+        """An ON switch with one bit per channel: inputs at addr; with monitors, mon9-16 at addr+1 and mon1-8 at
+        addr+2 (EQ ON and DYN ON, found 2026-12-22 by camera on the EQ/Dynamics pages and a memory diff)."""
         kind, k, _ = channel(name)
-        if kind != 'in': raise AWError('mapped for in1-8 only')
-        if state is not None: self.aw.set_bit(addr, k - 1, state)
-        return self.aw.get_bit(addr, k - 1)
+        if kind == 'mon' and monitors: addr, bit = (addr + 2, k - 1) if k <= 8 else (addr + 1, k - 9)
+        elif kind == 'in': bit = k - 1
+        else: raise AWError('mapped for in1-8%s only' % (' and mon1-16' if monitors else ''))
+        if state is not None: self.aw.set_bit(addr, bit, state)
+        return self.aw.get_bit(addr, bit)
 
-    def eq_on(self, name, state=None): return self._onbit(479, name, state)
-    def dyn_on(self, name, state=None): return self._onbit(917, name, state)
+    def eq_on(self, name, state=None): return self._onbit(479, name, state, monitors=True)
+    def dyn_on(self, name, state=None): return self._onbit(917, name, state, monitors=True)
     def delay_on(self, name, state=None): return self._onbit(421, name, state)
 
     def dyn_lib(self, name, preset):
-        """Recall dynamics library program 1-128 (factory 1-40) onto an input; the type changes only this way."""
-        kind, k, _ = channel(name)
-        if kind != 'in': raise AWError('dynamics are mapped for in1-8')
-        self.aw.function(0x02, int(preset) - 1, k - 1)
+        """Recall dynamics library program 1-128 (factory 1-40) onto an input or monitor (track) channel; the type
+        changes only this way. The function takes the channel's index in the 26-channel order (mon1 = 8)."""
+        kind, k, i = channel(name)
+        if kind not in ('in', 'mon'): raise AWError('dynamics are mapped for in1-8 and mon1-16')
+        self.aw.function(0x02, int(preset) - 1, i)
         return self.dyn(name)
 
     def dyn_type(self, name, kind):
@@ -700,13 +708,13 @@ class Mixer:
 
     def dyn(self, name, key=None, link=None, threshold=None, attack=None, gain=None, range=None,
             release=None, hold=None, decay=None, ratio=None, knee=None, width=None):
-        """Dynamics of in1-8 in real units. COMP/EXPAND: threshold, attack, gain (out gain dB, 0.5 steps),
+        """Dynamics of in1-8 and mon1-16 in real units. COMP/EXPAND: threshold, attack, gain (out gain dB, 0.5 steps),
         release (ms), ratio, knee (0 = hard, 1-5). COMPANDER H/S: as COMP, but gain is 0..-18 dB (byte +7) and
         width (dB, byte +4) replaces the knee (checked on the Dynamics Edit screen). GATE/DUCKING: threshold, attack, range (dB), hold (ms), decay (ms).
         key: SELF POST, SELF PRE, AUX1, AUX2, LEFT POST (the channel to the left), LEFT PRE. link: OFF/BOTH/L/R."""
-        kind, k, _ = channel(name)
-        if kind != 'in': raise AWError('dynamics are mapped for in1-8')
-        b = 922 + 8 * (k - 1)
+        kind, k, i = channel(name)
+        if kind not in ('in', 'mon'): raise AWError('dynamics are mapped for in1-8 and mon1-16')
+        b = 922 + 8 * i                           # 8 bytes a channel in the 26-channel order (mon1 at 986)
         cur = self.aw.read(b, 8)
         gate = cur[1] in (1, 2)
         new = list(cur)

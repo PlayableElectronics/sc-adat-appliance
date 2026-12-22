@@ -23,12 +23,21 @@ input strips (checked 2026-12-22).
 - Rustel patch 0006 (`patches/rustel/0006-midi-clock-absolute-follow.patch`) makes the follow absolute: a Start is
   the score's cycle `RUSTEL_CLOCK_ABSOLUTE`, and the first steer after it jumps onto the clock. `-1` gives a
   one-bar pre-roll, during which the tempo estimate forms (the first ~180 ms after Start are late).
+- Rustel patch 0007 (`patches/rustel/0007-midi-song-position.patch`) follows a start from mid-song: there the AW
+  sends Song Position, then Continue (from 0:00 it sends SPP 0 and Start). The position sets the stopped count and
+  the Continue jumps the follower onto it. tides-16 starts at AW bar 141 with `RUSTEL_CLOCK_ABSOLUTE=-140`.
 
 ## Evidence (2026-12-22, test song)
 
 A click score recorded to track 1 from 0:00, then played back while Rustel played the click again live, both passes
 following the clock through the bridge: the bar-1 marks land in the same place, and every hit agrees within 1.7 ms,
 settling to 0.3 ms. The clock on "AW Surface" ran at 120.0 BPM, intervals 19.8-21.9 ms, no gaps.
+
+Mid-song (patch 0007, tides-16 pass 1 from bar 141 at 115 BPM): the AW sent SPP 2240 (bar 141) and a Continue;
+13,295 clock ticks, no gap over 30 ms; the recorded kick at bars 161 and 261 lands within 0.4 ms of the beat grid.
+Rustel's log showed Lost/Locked five times during that take, cause unknown, with no audible or measured slip.
+Unit tests: `cargo test -p rustel-runtime --features midi --lib midi_clock` (9 pass, including the SPP + Continue
+case) and `cargo test -p rustel-midi decode`.
 
 ## Lessons
 

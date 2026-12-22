@@ -67,7 +67,12 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 
 - The AW is the transport; Rustel follows its MIDI clock via the bridge's "AW Surface" port
   (`RUSTEL_CLOCK_ABSOLUTE=<offset>`, patch 0006; mid-song starts need patch 0007, Song Position).
-- From 0 the AW sends SPP 0 + Start; mid-song it sends SPP + Continue.
+- From 0 the AW sends SPP 0 + Start; mid-song it sends SPP + Continue. To start a score at AW bar N, use
+  `RUSTEL_CLOCK_ABSOLUTE=1-N` and locate to bar N's time (the tempo map's, e.g. bar 141 = 270.968 s in the test
+  song). Check with clockmon: the SPP value is (N-1)*16.
+- The lab binary is `~/.local/lib/rustel-jack/rustel`, built from `~/src/rustel-recon` (v0.1.12 with
+  `patches/rustel/` 0001-0007 applied; `scripts/build-rustel-jack` rebuilds that from a clean clone). A change to
+  Rustel goes back into the repo as the next numbered patch.
 - Locate has 1/30 s resolution. Wait ~1-1.5 s after locate before arm or play.
 - Arm messages SET exactly the named tracks (not toggles). After Stop, wait 1.5 s and send the disarm twice: a disarm
   right after Stop is ignored, and an armed track plays its input, so a good take looks silent.

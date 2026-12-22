@@ -1,0 +1,130 @@
+diff -ru a/crates/midi/src/input.rs b/crates/midi/src/input.rs
+--- a/crates/midi/src/input.rs	2026-12-22 20:20:29.868991981 +0100
++++ b/crates/midi/src/input.rs	2026-12-22 20:20:29.872991969 +0100
+@@ -66,6 +66,11 @@
+     Start,
+     Continue,
+     Stop,
++    /// Song Position Pointer: where a Continue will resume, in sixteenth
++    /// notes (six clock ticks each) from the song's top.
++    SongPosition {
++        sixteenths: u16,
++    },
+     ActiveSensing,
+     /// A packet the decoder does not model: a system-exclusive message or
+     /// an undefined status byte, delivered to a listener that shows raw
+@@ -102,6 +107,7 @@
+             Self::Start => "start",
+             Self::Continue => "continue",
+             Self::Stop => "stop",
++            Self::SongPosition { .. } => "song-position",
+             Self::ActiveSensing => "active-sensing",
+             Self::Raw => "raw",
+         }
+@@ -167,6 +173,9 @@
+             0xfa => MidiEvent::Start,
+             0xfb => MidiEvent::Continue,
+             0xfc => MidiEvent::Stop,
++            0xf2 => MidiEvent::SongPosition {
++                sixteenths: u16::from(at(1)?) | (u16::from(at(2)?) << 7),
++            },
+             0xfe => MidiEvent::ActiveSensing,
+             _ => return None,
+         },
+@@ -426,6 +435,11 @@
+         assert_eq!(decode(&[0xf8]), Some(MidiEvent::Clock));
+         assert_eq!(decode(&[0xfa]), Some(MidiEvent::Start));
+         // Sysex is deliberately unmodelled.
++        assert_eq!(
++            decode(&[0xf2, 0x40, 0x11]),
++            Some(MidiEvent::SongPosition { sixteenths: 0x40 | (0x11 << 7) })
++        );
++        assert_eq!(decode(&[0xf2, 0x40]), None, "truncated");
+         assert_eq!(decode(&[0xf0, 1, 2]), None);
+         assert_eq!(decode(&[]), None);
+     }
+diff -ru a/crates/runtime/src/midi_clock.rs b/crates/runtime/src/midi_clock.rs
+--- a/crates/runtime/src/midi_clock.rs	2026-12-22 20:20:29.872991969 +0100
++++ b/crates/runtime/src/midi_clock.rs	2026-12-22 20:20:29.872991969 +0100
+@@ -247,9 +247,24 @@
+                 self.starts += 1;
+             }
+             MidiEvent::Continue => {
+-                self.transport = Transport::Running {
+-                    since_start: self.transport.since_start(),
+-                };
++                let since_start = self.transport.since_start();
++                self.transport = Transport::Running { since_start };
++                // A resume from a known count (after a Stop, or a Song
++                // Position) may land anywhere: steer onto it at once, as
++                // after a Start.
++                if since_start.is_some() {
++                    self.starts += 1;
++                }
++            }
++            MidiEvent::SongPosition { sixteenths } => {
++                // A recorder playing from mid-song sends its position, then
++                // a Continue. Only a stopped clock moves; six ticks a
++                // sixteenth.
++                if !matches!(self.transport, Transport::Running { .. }) {
++                    self.transport = Transport::Stopped {
++                        since_start: Some(u64::from(sixteenths) * 6),
++                    };
++                }
+             }
+             MidiEvent::Stop => {
+                 self.transport = Transport::Stopped {
+@@ -325,7 +340,11 @@
+             MidiListener::open_filtered(Some(port), midir::Ignore::None, move |_, event, _| {
+                 if matches!(
+                     event,
+-                    MidiEvent::Clock | MidiEvent::Start | MidiEvent::Continue | MidiEvent::Stop
++                    MidiEvent::Clock
++                        | MidiEvent::Start
++                        | MidiEvent::Continue
++                        | MidiEvent::Stop
++                        | MidiEvent::SongPosition { .. }
+                 ) && let Ok(mut heard) = sink.lock()
+                 {
+                     heard.observe(event, Instant::now());
+@@ -628,6 +647,40 @@
+             }
+         );
+     }
++
++    #[test]
++    fn a_song_position_then_continue_resumes_from_that_position() {
++        let mut heard = Heard::default();
++        let start = Instant::now();
++        let tick = Duration::from_millis(20);
++        // A recorder located to bar 141 (140 bars x 16 sixteenths) sends its
++        // position, then a Continue: the count resumes there, and the
++        // follower is asked to jump onto it.
++        heard.observe(MidiEvent::SongPosition { sixteenths: 2240 }, start);
++        assert_eq!(
++            heard.transport,
++            Transport::Stopped {
++                since_start: Some(2240 * 6)
++            }
++        );
++        heard.observe(MidiEvent::Continue, start + tick);
++        heard.observe(MidiEvent::Clock, start + tick * 2);
++        assert_eq!(
++            heard.transport,
++            Transport::Running {
++                since_start: Some(2240 * 6 + 1)
++            }
++        );
++        assert_eq!(heard.starts, 1);
++        // A position while running is ignored.
++        heard.observe(MidiEvent::SongPosition { sixteenths: 0 }, start + tick * 3);
++        assert_eq!(
++            heard.transport,
++            Transport::Running {
++                since_start: Some(2240 * 6 + 1)
++            }
++        );
++    }
+ 
+     #[test]
+     fn a_resume_inside_the_pattern_continues_rather_than_restarts() {

@@ -28,7 +28,8 @@ adb push ~/src/rustel-recon/target-brick/aarch64-unknown-linux-gnu/release/ruste
 - Patch 0006 lets `--midi-clock-in` follow a recorder's position, not only its beat.
   `RUSTEL_CLOCK_ABSOLUTE=<cycles>` makes a clock's Start the score's cycle `<cycles>`; the default follow agrees
   only modulo one cycle. The first steer after each Start jumps straight onto the clock. Use `-1` with the AW2816
-  (a one-bar pre-roll while the tempo estimate forms). See
+  (a one-bar pre-roll while the tempo estimate forms). `RUSTEL_CLOCK_SETTLE=<cycles>` (with ABSOLUTE) snaps any
+  phase error during the first `<cycles>` after Start; rick-16 uses a 16-bar silent pre-roll with SETTLE=14. See
   [aw2816-recorder-sync](../decisions/2026-12-22-aw2816-recorder-sync.md).
 
 ## Run (BrickCollider started from Tools)

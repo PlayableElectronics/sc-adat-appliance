@@ -212,6 +212,7 @@ class Bridge:
             aw.port.on_realtime = surface.seq.send       # they are read (rustel --midi-clock-in 'AW Surface')
         self.moves = moves           # a file: every panel move, named and timed (awpanel.py)
         self.applying = False
+        self.skipped = 0             # memory writes skipped because the AW already held the value
         def panel_line(s):
             self.log('panel: ' + s)
             if self.moves: self.moves.write(s + '\n'); self.moves.flush()
@@ -300,6 +301,14 @@ class Bridge:
         if self.state is None: self.state = new; self.panel.state = new
         else: self.state[:] = new
 
+    def unchanged(self, data):
+        """A memory write (parameter change) of values the AW already holds. Each such write makes the AW hold its MIDI
+        clock back for a moment (measured 2026-12-22: ~20 ms a write, 129 ms for a burst of 31), so they are skipped."""
+        if self.state is None or data[:5] != bytes(self.aw._pc_head(0x10)) or data[5] != 0: return False
+        a, body = data[6] << 7 | data[7], data[8:-1]
+        vals = [body[2 * i] << 4 | body[2 * i + 1] for i in range(len(body) // 2)]
+        return list(self.state[a:a + len(vals)]) == vals
+
     def track(self, data):
         """Follow a message we sent to the AW in self.state."""
         if self.state is None: return
@@ -347,6 +356,7 @@ class Bridge:
         elif ch == 14: data, what = extra_mon(self.aw, cc, v)
         else: data, what = None, None
         if data is None: self.refused += 1; return
+        if self.unchanged(data): self.skipped += 1; return
         if self.mode == 'drop': return
         if self.mode == 'waiting': self.buffer.append(data); return
         self.aw.port.send(data); self.track(data); self.forwarded += 1

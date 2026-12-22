@@ -37,6 +37,16 @@ settling to 0.3 ms. The clock on "AW Surface" ran at 120.0 BPM, intervals 19.8-2
 - The AW ignores an MMC arm sent right after a locate: wait about a second after locate.
 - The AW's song tempo must equal the score's: the clock carries the AW's tempo.
 - MTC is not used; it can be switched off.
+- Memory writes (moves on track channels, effect parameters) make the AW drop MIDI clock ticks, ~20 ms each, and a
+  follower counting ticks falls behind for good: rick-16's first pass-1 kick drifted 20, 40, then 127 ms late. So
+  recording passes run no moves (a static mix from the setup), and all moves go in the mix pass, where Rustel plays
+  no audio. Measured after: 13,342 ticks, no gap, the kick within 0.3 ms of its grid over 4:29. The bridge also
+  skips a memory write of a value the AW already holds.
+- The AW ignores an MMC disarm sent right after Stop: tracks stay armed, and an armed track plays its input, not
+  the recording, so a good take looks silent. Wait 1.5 s after Stop and send the disarm twice. Arm messages set
+  exactly the named tracks (filmed on REC TRACK SELECT; armed tracks blink while stopped); they don't toggle.
+- The recorder takes no analog input's direct out (DIR of an AD source recorded silence): route the input to a bus
+  and record the bus (rick-16's 0-Coast: input 3 -> bus 8, panned hard, bus master 0 dB).
 
 ## Open
 

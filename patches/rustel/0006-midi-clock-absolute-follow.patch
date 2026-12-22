@@ -1,3 +1,4 @@
+diff -ru a/crates/cli/src/live.rs b/crates/cli/src/live.rs
 --- a/crates/cli/src/live.rs	2026-12-22 14:52:36.531180955 +0100
 +++ b/crates/cli/src/live.rs	2026-12-22 14:52:36.527180967 +0100
 @@ -2084,6 +2084,8 @@
@@ -32,8 +33,9 @@
                      estimate,
                      session.cycle_at_time(now),
                      session.cps(),
+diff -ru a/crates/runtime/src/midi_clock.rs b/crates/runtime/src/midi_clock.rs
 --- a/crates/runtime/src/midi_clock.rs	2026-12-22 14:52:36.519180990 +0100
-+++ b/crates/runtime/src/midi_clock.rs	2026-12-22 14:52:36.519180990 +0100
++++ b/crates/runtime/src/midi_clock.rs	2026-12-22 18:14:34.570700485 +0100
 @@ -228,6 +228,9 @@
  #[derive(Clone, Debug, Default)]
  struct Heard {
@@ -64,7 +66,7 @@
      /// The clock's tempo and position now, once it has been heard.
      pub fn estimate(&self, now: Instant) -> Option<ClockEstimate> {
          let heard = self.heard.lock().ok()?;
-@@ -390,6 +399,20 @@
+@@ -390,6 +399,34 @@
      To { cps: f64, cycle: f64 },
  }
  
@@ -82,22 +84,39 @@
 +    })
 +}
 +
++/// RUSTEL_CLOCK_SETTLE=<cycles> (with RUSTEL_CLOCK_ABSOLUTE): during the first `cycles` after a Start - a silent
++/// pre-roll in the score - every steer lands the score on the clock's position rather than bending the tempo towards
++/// it. A recorder's first ticks after a cold start don't match its timeline, and bending by MAX_BEND would take
++/// bars to close the gap; a jump in silence costs nothing.
++fn settle_cycles() -> f64 {
++    static SETTLE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
++    *SETTLE.get_or_init(|| {
++        std::env::var("RUSTEL_CLOCK_SETTLE")
++            .ok()
++            .and_then(|value| value.trim().parse::<f64>().ok())
++            .unwrap_or(0.0)
++    })
++}
++
  /// The signed distance from `actual` to `wanted`, folded into half a cycle:
  /// the clock's Start is its cycle zero, and the score's grid need only agree
  /// modulo one cycle.
-@@ -435,7 +458,10 @@
+@@ -435,8 +472,12 @@
              false,
          );
      }
 -    let error = phase_error(estimate.cycle, cycle_now);
+-    let jump = error.abs() > JUMP_CYCLES;
 +    let error = match absolute_offset() {
 +        Some(offset) => estimate.cycle + offset - cycle_now,
 +        None => phase_error(estimate.cycle, cycle_now),
 +    };
-     let jump = error.abs() > JUMP_CYCLES;
++    let settling = absolute_offset().is_some() && estimate.cycle < settle_cycles();
++    let jump = error.abs() > JUMP_CYCLES || (settling && error.abs() >= LOCK_PHASE);
      let cps = if jump {
          estimate.cps
-@@ -453,6 +479,29 @@
+     } else {
+@@ -453,6 +494,29 @@
      (steer, error.abs() < LOCKED_PHASE)
  }
  

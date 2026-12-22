@@ -594,6 +594,12 @@ class TrackChannels(unittest.TestCase):
         self.assertAlmostEqual(m.fader('mon5')['db'], -6, delta=.6)
         self.assertAlmostEqual(m.send('mon5', 5)['db'], -20, delta=1)
         self.assertEqual(m.pan('mon5'), 16)
+        with b.port_lock: b.load_state()
+        n = b.forwarded
+        b.on_cc(14, 5, 102)                                      # the same fader value again: not sent
+        self.assertEqual((b.forwarded, b.skipped), (n, 1))
+        b.on_cc(14, 5, 90)
+        self.assertEqual(b.forwarded, n + 1)
 
 
 class UndoTests(unittest.TestCase):

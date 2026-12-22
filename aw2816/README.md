@@ -183,6 +183,23 @@ setup can give an input `eq` and `dyn`:
 - In the prelude, `awSetup({ eq: { bass: awEq({ hpf: 40, lmid: [250, -3] }) }, dyn: { bass: awDyn.glue } })`. The
   `awDyn` presets (`glue`, `peaks`, `gate`) are slow and soft so nothing pumps.
 
+### Effect returns to buses, tape prints
+
+`route()` and `/aw/route` take the effect returns as well as inputs: `rtn1`/`rtn2` to `bus1`-`bus8` (bytes 348/349,
+bit = bus; mapped with the panel log and checked on the PAN/ROUTING INPUT 1-8 page by camera, 2026-12-22). The
+panel's pair button ("3 4") sets both bits, and the channel's pan places the signal between the two buses; RTN pans
+are L16/R16, so a return routed to a bus pair arrives as stereo. Return-to-stereo is not mapped.
+
+The prelude's `awSetup({ tape: {...}, tapeLevel })` prints a score to a 4-track cassette deck from OMNI OUT 1-4: each
+part (or `fx1`/`fx2`) goes to a bus or a stereo pair, the buses go to OMNI OUT 1-4 and to ADAT slots 3-6. Strip pan
+changes the level on a bus, so parts on a mono track should be centred.
+
+### Live tweaks
+
+A setup message that holds only `cmds` is a live tweak: the bridge applies it, keeps forwarding the play's moves,
+and translates part names from the running score (`{"cmds": [["/aw/fader", "bus2", -9.5], ["/aw/send", "clap", 6,
+-25]]}`). A lane that moves the same control wins at its next point.
+
 Checked 2026-12-21 at the desk with the `aw-bus` score (kick on input 1, bass on input 2, a pair in the test song):
 every value read back as set, and the mixed-type pair was refused with the error above.
 

@@ -193,6 +193,15 @@ class Bridge:
             spec = json.loads(text)
         except ValueError as e:
             self.mode = 'drop'; self.log('setup failed: not JSON (%s)' % e); return
+        if set(spec) == {'cmds'}:                # a live tweak (awtweak.py): apply it, keep forwarding the play's moves
+            try:
+                part = {v: k for k, v in self.panel.names.items()}      # part names of the playing score -> in<n>
+                cmds = [[c[0], part.get(str(c[1]), c[1])] + list(c[2:]) if len(c) > 1 else c for c in spec['cmds']]
+                with self.port_lock:
+                    apply_setup(self.m, {'cmds': cmds}, self.log)
+            except AWError as e:
+                self.log('tweak failed: %s' % e); return
+            self.load_state(); self.log('tweak applied: %s' % spec['cmds']); return
         if spec.get('bars'): self.bars = int(spec['bars'])
         self.panel.names = {str(k): str(v) for k, v in spec.get('names', {}).items()}
         if h == self.applied:

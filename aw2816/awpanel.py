@@ -46,6 +46,7 @@ def describe(change, names=None):
         if 298 <= a < 324 and b < 6: return ch(ORDER[a - 298]) + ' AUX%d send' % (b + 1), 'on' if v else 'off', v
         if 272 <= a < 298 and b < 6: return ch(ORDER[a - 272]) + ' AUX%d send' % (b + 1), 'pre' if v else 'post', v
         if 324 <= a < 332: return ch('in%d' % (a - 323)) + ' to bus%d' % (b + 1), 'on' if v else 'off', v
+        if a in (348, 349): return ch('rtn%d' % (a - 347)) + ' to bus%d' % (b + 1), 'on' if v else 'off', v
         if a == awlib.PAIRS and b < 4: return 'pair in%d-in%d' % (2 * b + 1, 2 * b + 2), 'paired' if v else 'unpaired', v
         if 922 <= a < 986 and (a - 922) % 8 == 0:
             return ch('in%d' % ((a - 922) // 8 + 1)) + ' dyn ' + ('link bit' if b < 4 else 'key bit'), str(v), v

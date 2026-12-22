@@ -31,6 +31,10 @@ adb push ~/src/rustel-recon/target-brick/aarch64-unknown-linux-gnu/release/ruste
   (a one-bar pre-roll while the tempo estimate forms). `RUSTEL_CLOCK_SETTLE=<cycles>` (with ABSOLUTE) snaps any
   phase error during the first `<cycles>` after Start; rick-16 uses a 16-bar silent pre-roll with SETTLE=14. See
   [aw2816-recorder-sync](../decisions/2026-12-22-aw2816-recorder-sync.md).
+- Patch 0007 reads MIDI Song Position (F2). A recorder playing from mid-song sends its position and then a Continue
+  instead of a Start: the stopped clock count moves to the position (six ticks a sixteenth), and the Continue makes
+  the follower jump onto it, as after a Start. With `RUSTEL_CLOCK_ABSOLUTE=1-BAR` the AW's bar BAR is the score's
+  cycle 0 (tides-16 starts at AW bar 141: `-140`).
 
 ## Run (BrickCollider started from Tools)
 

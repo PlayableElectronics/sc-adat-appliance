@@ -545,6 +545,57 @@ class RecorderSync(unittest.TestCase):
         self.assertEqual(b.mode, 'forward')
 
 
+class TrackChannels(unittest.TestCase):
+    def test_track_on_switches_eq_dyn_and_pan(self):
+        fake, m = mixer()
+        self.assertTrue(m.dyn_on('mon1', True)); self.assertEqual(fake.mem[919] & 1, 1)
+        self.assertTrue(m.dyn_on('mon9', True)); self.assertEqual(fake.mem[918] & 1, 1)
+        m.eq_on('mon2', False); self.assertEqual(fake.mem[481] >> 1 & 1, 0)
+        self.assertEqual(m.pan('mon3', -5), -5); self.assertEqual(fake.mem[356 + 10], 11)
+        m.dyn('mon5', threshold=-20); self.assertEqual(fake.mem[922 + 8 * 12 + 2], 256 - 20)
+        with self.assertRaises(AWError): m.delay_on('mon1', True)
+
+    def test_setup_with_tracks_records_dry(self):
+        import awbridge
+        spec = {'inputs': {'1': {'src': 'SLOT1', 'db': 0, 'st': False}},
+                'tracks': {'1': {'eq': {'low': {'type': 'HPF', 'f': 40, 'filt': True}}, 'dyn': {'type': 'COMP', 'threshold': -12},
+                                 'pan': -4, 'sends': {'5': {'post': True}}},
+                           '9': {'db': -6}},
+                'recin': {'1': 'DIR1', '9': 'DIR1'}}
+        cmds = awbridge.setup_commands(spec)
+        self.assertIn(['/aw/route', 'in1', 'st', 0], cmds)
+        self.assertIn(['/aw/fader', 'in1', 0.0], cmds)
+        self.assertIn(['/aw/dyn/type', 'mon1', 'COMP'], cmds)
+        self.assertIn(['/aw/pan', 'mon1', -4], cmds)
+        self.assertIn(['/aw/recin', 9, 'DIR1'], cmds)
+        self.assertLess(cmds.index(['/aw/fader', 'mon9', -99]), cmds.index(['/aw/fader', 'mon9', -6.0]))
+        fake, m = mixer()
+        awbridge.apply_setup(m, spec, log=lambda s: None)
+        self.assertEqual(m.rec_input(9), 'DIR1')
+        self.assertTrue(m.dyn_on('mon1')); self.assertEqual(m.dyn('mon1')['threshold'], -12)
+        self.assertFalse(m.dyn_on('mon9')); self.assertAlmostEqual(m.fader('mon9')['db'], -6, delta=.6)
+        with self.assertRaises(AWError): awbridge.setup_commands({'tracks': {'17': {}}})
+        fake.mem[awlib.TRACK_PAIRS] = 0b100                # tracks 5-6 paired
+        with self.assertRaises(AWError): awbridge.apply_setup(m, {'tracks': {'6': {}}}, log=lambda s: None)
+
+    def test_channel_15_lanes_reach_track_channels(self):
+        import awbridge
+        aw = mixer()[1].aw
+        self.assertEqual(awbridge.extra_mon(aw, 3, 114)[1], 'fader mon3 +0.0 dB')
+        self.assertEqual(awbridge.extra_mon(aw, 36, 54)[1], 'aux5 mon16 -30.0 dB')
+        self.assertEqual(awbridge.extra_mon(aw, 41, 114)[1], 'aux6 mon1 +0.0 dB')
+        self.assertEqual(awbridge.extra_mon(aw, 61, 0)[1], 'pan mon1 -16')
+        self.assertEqual(awbridge.extra_mon(aw, 17, 100), (None, None))
+        self.assertEqual(awbridge.extra_mon(aw, 81, 100), (None, None))
+        fake, m = mixer()
+        b = awbridge.Bridge(m.aw, verbose=False, log=lambda s: None)
+        b.mode, b.started = 'forward', True
+        b.on_cc(14, 5, 102); b.on_cc(14, 25, 74); b.on_cc(14, 65, 127)
+        self.assertAlmostEqual(m.fader('mon5')['db'], -6, delta=.6)
+        self.assertAlmostEqual(m.send('mon5', 5)['db'], -20, delta=1)
+        self.assertEqual(m.pan('mon5'), 16)
+
+
 class UndoTests(unittest.TestCase):
     def setUp(self):
         import awbridge, awpanel, tempfile

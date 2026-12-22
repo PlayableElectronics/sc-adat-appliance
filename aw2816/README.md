@@ -258,3 +258,18 @@ Open:
   the RME while Rustel uses the host's JACK.
 - Byte 1376 holds 27 pairs (one per channel) of a mode (0-7) and a source code (16-33, 36-39), all [2, 16].
   Nothing changed on the PATCH or VIEW pages or in the sound for any mode, so it's left alone.
+
+## Track channels (2026-12-22)
+
+- Dynamics: 8 bytes a channel at 922 + 8 x the 26-channel index (mon1 at 986), the same layout as the inputs. A
+  library recall (function 0x02) takes the 26-channel index as its channel.
+- EQ ON: inputs 479, mon9-16 480, mon1-8 481. DYN ON: inputs 917, mon9-16 918, mon1-8 919 (camera on the EQ and
+  Dynamics pages, memory diffs, and by ear: a hard compressor on track 1 took a click from -22 to -43 dBFS).
+- Pan: 356 + the 26-channel index (mon1-16 at 364-379), value + 16; returns L/R at 380-383, balance 384.
+- Track pairs 1-8: byte 1306, bit k = mon 2k+1/2k+2 (unpaired on the Pair page and diffed). 9-16 likely 1307,
+  unconfirmed. Unpairing resets the even channel's dynamics. A setup with `tracks` refuses paired tracks.
+- Setup: `tracks: {n: {eq, dyn, pan, sends, db}}`, `recin: {track: src}`; inputs take `db` and `st` (route to stereo).
+  Lanes on MIDI ch 15: CC n fader mon n, 20+n AUX 5, 40+n AUX 6, 60+n pan.
+- An input recorded dry (fader 0 dB, no EQ/dynamics, off the stereo bus) reaches its track through its direct out;
+  the armed track channel plays it back through its own processing, so the take is heard as mixed.
+

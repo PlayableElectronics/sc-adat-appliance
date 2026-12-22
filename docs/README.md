@@ -50,6 +50,7 @@ folder. When documents disagree, see [Which document wins](#which-document-wins)
 - [../live-processor/README.md](../live-processor/README.md): native Rust 8-in/2-out live processor
 - [../live-processor/aw2816/README.md](../live-processor/aw2816/README.md): Yamaha AW2816 MIDI foundation
 - [../aw2816/README.md](../aw2816/README.md): AW2816 control library, `./lab aw` CLI and OSC bridge (tested on hardware)
+- [../.claude/skills/aw2816/SKILL.md](../.claude/skills/aw2816/SKILL.md): agent skill: driving the AW2816 end to end (keys, camera, MMC, recorder passes, scenes, AUTOMIX)
 - [../live-processor/aw2816/AUTOMATION.md](../live-processor/aw2816/AUTOMATION.md): AW2816 architecture, ADAT link, every MIDI control layer, gaps and the plan to automate it fully (research, untested)
 
 ### `control/`: control surfaces and OSC

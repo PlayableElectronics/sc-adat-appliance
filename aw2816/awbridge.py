@@ -34,7 +34,7 @@ import hashlib, json, os, re, socket, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import awlib, awosc, awpanel
-from awlib import AW, AWError, Mixer, RawMidi, db_to_fader
+from awlib import AW, AWError, Mixer, RawMidi, db_to_fader, position_relay
 
 FACTORY = set(range(1, 9)) | set(range(21, 30)) | set(range(102, 110))
 FB_MAX = 60
@@ -223,7 +223,8 @@ class Bridge:
         self.aw, self.m, self.log, self.verbose = aw, Mixer(aw), log, verbose
         self.surface = surface       # awsurface.Surface: REMOTE B moves go to the score's "AW Surface" port
         if surface and surface.seq:   # the AW's MIDI clock, Start/Stop, song position go on to the same port, as
-            aw.port.on_realtime = surface.seq.send       # they are read (rustel --midi-clock-in 'AW Surface')
+            aw.port.on_realtime = position_relay(surface.seq.send)   # as read (rustel --midi-clock-in 'AW Surface');
+                                                                      # the position goes again before each Continue
         self.moves = moves           # a file: every panel move, named and timed (awpanel.py)
         self.applying = False
         self.skipped = 0             # memory writes skipped because the AW already held the value

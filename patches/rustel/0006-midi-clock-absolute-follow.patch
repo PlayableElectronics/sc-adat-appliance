@@ -1,0 +1,129 @@
+--- a/crates/cli/src/live.rs	2026-12-22 14:52:36.531180955 +0100
++++ b/crates/cli/src/live.rs	2026-12-22 14:52:36.527180967 +0100
+@@ -2084,6 +2084,8 @@
+     #[cfg(feature = "midi")]
+     let mut clock_followed_at = Instant::now();
+     #[cfg(feature = "midi")]
++    let mut clock_starts_seen: u64 = 0;
++    #[cfg(feature = "midi")]
+     let mut clock_locked = false;
+     // Open the selected input on the first pass. Delay further attempts after
+     // an open or stream failure. With no selection, `s("in")` stays silent.
+@@ -2686,12 +2688,20 @@
+             if let Some(estimate) = estimate
+                 && running
+                 && !session.transport().is_stopped()
+-                && now_instant.duration_since(clock_followed_at)
++                && (now_instant.duration_since(clock_followed_at)
+                     >= rustel_runtime::midi_clock::FOLLOW_INTERVAL
++                    || follower.starts() != clock_starts_seen)
+             {
+                 clock_followed_at = now_instant;
++                let started = follower.starts() != clock_starts_seen;
++                clock_starts_seen = follower.starts();
+                 let now = device.clock_seconds();
+-                let (steer, locked) = rustel_runtime::midi_clock::steer(
++                let follow = if started {
++                    rustel_runtime::midi_clock::steer_after_start
++                } else {
++                    rustel_runtime::midi_clock::steer
++                };
++                let (steer, locked) = follow(
+                     estimate,
+                     session.cycle_at_time(now),
+                     session.cps(),
+--- a/crates/runtime/src/midi_clock.rs	2026-12-22 14:52:36.519180990 +0100
++++ b/crates/runtime/src/midi_clock.rs	2026-12-22 14:52:36.519180990 +0100
+@@ -228,6 +228,9 @@
+ #[derive(Clone, Debug, Default)]
+ struct Heard {
+     transport: Transport,
++    /// How many Starts have been heard: a new one asks the follower to
++    /// steer at once rather than at its next interval.
++    starts: u64,
+     /// When the last ticks arrived. The tempo is the span of this window
+     /// over its count - ticks that a sender bunches up cancel out, where
+     /// timing each gap would not.
+@@ -241,6 +244,7 @@
+                 self.transport = Transport::Running {
+                     since_start: Some(0),
+                 };
++                self.starts += 1;
+             }
+             MidiEvent::Continue => {
+                 self.transport = Transport::Running {
+@@ -338,6 +342,11 @@
+         &self.port
+     }
+ 
++    /// How many Starts this clock has sent so far.
++    pub fn starts(&self) -> u64 {
++        self.heard.lock().map(|heard| heard.starts).unwrap_or(0)
++    }
++
+     /// The clock's tempo and position now, once it has been heard.
+     pub fn estimate(&self, now: Instant) -> Option<ClockEstimate> {
+         let heard = self.heard.lock().ok()?;
+@@ -390,6 +399,20 @@
+     To { cps: f64, cycle: f64 },
+ }
+ 
++/// Absolute follow (RUSTEL_CLOCK_ABSOLUTE=<offset cycles>, e.g. 0): a clock's
++/// Start is the score's cycle `offset`, and the follower moves the score to
++/// the clock's count since Start instead of agreeing modulo one cycle. For a
++/// recorder that sends Start from its top (a multitrack recorder as the
++/// transport): the score plays from its top with it.
++fn absolute_offset() -> Option<f64> {
++    static OFFSET: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
++    *OFFSET.get_or_init(|| {
++        std::env::var("RUSTEL_CLOCK_ABSOLUTE")
++            .ok()
++            .and_then(|value| value.trim().parse::<f64>().ok())
++    })
++}
++
+ /// The signed distance from `actual` to `wanted`, folded into half a cycle:
+ /// the clock's Start is its cycle zero, and the score's grid need only agree
+ /// modulo one cycle.
+@@ -435,7 +458,10 @@
+             false,
+         );
+     }
+-    let error = phase_error(estimate.cycle, cycle_now);
++    let error = match absolute_offset() {
++        Some(offset) => estimate.cycle + offset - cycle_now,
++        None => phase_error(estimate.cycle, cycle_now),
++    };
+     let jump = error.abs() > JUMP_CYCLES;
+     let cps = if jump {
+         estimate.cps
+@@ -453,6 +479,29 @@
+     (steer, error.abs() < LOCKED_PHASE)
+ }
+ 
++/// The first steer after a Start. In absolute follow it lands the score on
++/// the clock's position at once, however small the error: bending the tempo
++/// by at most MAX_BEND would take seconds to close tens of milliseconds, and
++/// a recorder's overdub pass must line up from its first bar. Elsewhere it is
++/// `steer`.
++pub fn steer_after_start(estimate: ClockEstimate, cycle_now: f64, cps_now: f64) -> (Steer, bool) {
++    if let Some(offset) = absolute_offset()
++        && estimate.positioned
++    {
++        let error = estimate.cycle + offset - cycle_now;
++        if error.abs() >= LOCK_PHASE {
++            return (
++                Steer::To {
++                    cps: estimate.cps,
++                    cycle: cycle_now + error,
++                },
++                true,
++            );
++        }
++    }
++    steer(estimate, cycle_now, cps_now)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

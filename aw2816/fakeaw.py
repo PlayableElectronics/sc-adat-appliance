@@ -22,6 +22,8 @@ class FakeAW:
         self.setup = [0] * awlib.SETUP_SIZE
         self.setup[240:246] = list(b'AW2816')
         self.out = []          # messages waiting to be read by the host
+        self.mmc = []          # MMC messages received
+        self.on_realtime = None
         self.keys = []         # (key, bit, down)
         self.functions = []
         self.input_pairs = []  # e.g. [(1, 2)]: a dynamics library recall on one input of a pair loads both (seen 2026-12-21)
@@ -41,11 +43,14 @@ class FakeAW:
         return -1
 
     def recv(self, timeout):
+        import awlib
         out, self.out = self.out, []
-        return out
+        return awlib.take_clock(out, self.on_realtime)
 
     def send(self, data):
         m = list(data)
+        if m[:4] == [0xF0, 0x7F, 0x7F, 0x06]:
+            self.mmc.append(bytes(m)); return
         if m and 0xC0 <= m[0] <= 0xCF:
             self.program_changes.append(m[1]); return
         if m[:5] == [0xF0, 0x43, 0x30 | self.ch, 0x3E, 0x07] and m[5] == 0x00:

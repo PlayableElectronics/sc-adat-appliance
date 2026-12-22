@@ -164,6 +164,8 @@ class Bridge:
     def __init__(self, aw, bars=None, forever=False, verbose=True, log=print, surface=None, moves=None, journal=None):
         self.aw, self.m, self.log, self.verbose = aw, Mixer(aw), log, verbose
         self.surface = surface       # awsurface.Surface: REMOTE B moves go to the score's "AW Surface" port
+        if surface and surface.seq:   # the AW's MIDI clock, Start/Stop, song position go on to the same port, as
+            aw.port.on_realtime = surface.seq.send       # they are read (rustel --midi-clock-in 'AW Surface')
         self.moves = moves           # a file: every panel move, named and timed (awpanel.py)
         self.applying = False
         def panel_line(s):
@@ -201,7 +203,10 @@ class Bridge:
                     apply_setup(self.m, {'cmds': cmds}, self.log)
             except AWError as e:
                 self.log('tweak failed: %s' % e); return
-            self.load_state(); self.log('tweak applied: %s' % spec['cmds']); return
+            if any(c[0] != '/aw/mmc' for c in cmds):    # transport alone changes no state, and a reread stalls the
+                with self.port_lock: self.load_state()  # AW's clock (~80 ms a reply); under the lock: else the reader
+                                                        # takes its replies
+            self.log('tweak applied: %s' % spec['cmds']); return
         if spec.get('bars'): self.bars = int(spec['bars'])
         self.panel.names = {str(k): str(v) for k, v in spec.get('names', {}).items()}
         if h == self.applied:
@@ -282,9 +287,9 @@ class Bridge:
 
     def remote_loop(self):
         while True:
-            with self.port_lock: self.drain(0.02)
+            with self.port_lock: self.drain(0.01)        # returns as soon as the AW sends (its clock, mostly)
             self.panel.flush()
-            time.sleep(0.005)
+            time.sleep(0.0005)
 
     # --- moves (main thread)
     def go_forward(self):

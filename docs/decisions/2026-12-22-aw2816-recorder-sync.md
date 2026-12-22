@@ -1,0 +1,45 @@
+# The AW2816 recorder leads, Rustel follows its MIDI clock
+
+Date: 2026-12-22
+
+Status: agreed (the user: "we can also switch to midi clock")
+
+## Context
+
+The AW2816 mixes 8 ADAT inputs. To get more parts than that into a piece, record 8 to the AW's hard-disk recorder,
+then play them back while Rustel plays the next 8 (the user's idea). That needs the second pass to line up with the
+first, so the score must start where the recorder starts and stay with it.
+
+Track-channel monitoring adds no inputs: the recorder's inputs are only DIR/BUS/insert, all of which go through the
+input strips (checked 2026-12-22).
+
+## Decision
+
+- The AW is the transport. A score or a person starts it over MMC (`/aw/mmc`, `awtweak.py mmc=play`), and the
+  AW's MIDI clock, sent with MTC on MIDI Setup 2, drives Rustel.
+- `awbridge.py` owns the AW's MIDI port, so it passes the clock (realtime bytes and Song Position) on to its ALSA
+  port "AW Surface" as soon as the port is read. Rustel follows it: `RUSTEL_CLOCK_ABSOLUTE=-1 rustel play SCORE
+  --midi-clock-in 'AW Surface'`.
+- Rustel patch 0006 (`patches/rustel/0006-midi-clock-absolute-follow.patch`) makes the follow absolute: a Start is
+  the score's cycle `RUSTEL_CLOCK_ABSOLUTE`, and the first steer after it jumps onto the clock. `-1` gives a
+  one-bar pre-roll, during which the tempo estimate forms (the first ~180 ms after Start are late).
+
+## Evidence (2026-12-22, test song)
+
+A click score recorded to track 1 from 0:00, then played back while Rustel played the click again live, both passes
+following the clock through the bridge: the bar-1 marks land in the same place, and every hit agrees within 1.7 ms,
+settling to 0.3 ms. The clock on "AW Surface" ran at 120.0 BPM, intervals 19.8-21.9 ms, no gaps.
+
+## Lessons
+
+- The AW stalls its clock while it sends a parameter reply (~80 ms for 120 bytes): no AW memory reads while the
+  clock runs. Transport-only tweaks don't reread the state.
+- The AW ignores an MMC arm sent right after a locate: wait about a second after locate.
+- The AW's song tempo must equal the score's: the clock carries the AW's tempo.
+- MTC is not used; it can be switched off.
+
+## Open
+
+- Lanes for the track channels (mon1-16) in scores.
+- A score helper for the two-pass workflow (arm, record, overdub).
+- The follower's tempo during the first bars: check against the AW's bar grid by ear.

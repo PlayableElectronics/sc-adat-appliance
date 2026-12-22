@@ -318,8 +318,9 @@ def param_codec(type_no, pname):
 
 
 # ---------------------------------------------------------------- MIDI framing
-def frames(buf):
-    """Split raw MIDI bytes into messages; returns (messages, remaining bytes)."""
+def frames(buf, keep_realtime=False):
+    """Split raw MIDI bytes into messages; returns (messages, remaining bytes). Realtime bytes (clock, Start,
+    Stop...) are dropped, or kept as one-byte messages in their place with keep_realtime."""
     out, i = [], 0
     while i < len(buf):
         b = buf[i]
@@ -328,7 +329,8 @@ def frames(buf):
             if j < 0: break
             out.append(bytes(buf[i:j + 1])); i = j + 1
         elif b >= 0xF8:
-            i += 1                                   # realtime: ignore
+            if keep_realtime: out.append(bytes([b]))
+            i += 1
         elif b & 0x80:
             n = {0x80: 3, 0x90: 3, 0xA0: 3, 0xB0: 3, 0xC0: 2, 0xD0: 2, 0xE0: 3}.get(b & 0xF0)
             if n is None: n = {0xF1: 2, 0xF2: 3, 0xF3: 2}.get(b, 1)
@@ -401,6 +403,7 @@ class RawMidi:
         except OSError as e:
             raise AWError('cannot open %s: %s (is another program using the port?)' % (self.dev, e))
         self.rest = b''
+        self.on_realtime = None              # callable(bytes): realtime and song position, passed on as read
 
     def fileno(self):
         return self.fd
@@ -420,8 +423,8 @@ class RawMidi:
                 self.rest += os.read(self.fd, 4096)
             except BlockingIOError:
                 pass
-        msgs, self.rest = frames(self.rest)
-        return msgs
+        msgs, self.rest = frames(self.rest, self.on_realtime is not None)
+        return take_clock(msgs, self.on_realtime)
 
     def close(self):
         os.close(self.fd)
@@ -548,6 +551,47 @@ class AW:
 
 
 # ---------------------------------------------------------------- named controls
+def take_clock(msgs, on_realtime):
+    """Hand the clock (realtime bytes and song position) to on_realtime at once, in order; return the rest.
+    MTC quarter frames are dropped then too. Done where the port is read, so the clock keeps its timing even
+    while a reader waits for a reply from the AW."""
+    if on_realtime is None: return msgs
+    rest = []
+    for m in msgs:
+        if m[0] >= 0xF8 or m[0] == 0xF2: on_realtime(m)
+        elif m[0] != 0xF1: rest.append(m)
+    return rest
+
+
+MMC_CODES = {'stop': 0x01, 'play': 0x02, 'record': 0x06, 'rec': 0x06, 'pause': 0x09}
+
+
+def mmc_message(cmd, arg=None):
+    """MIDI Machine Control to all devices (7F). play / stop / record (strobe: from stop it records from the
+    current position) / pause; locate SECONDS; arm TRACKS ('1-8', '1,3', '' or 'none' = disarm all).
+    Checked on the AW2816 2026-12-22 (camera, and a click recorded to track 1 and played back)."""
+    c = str(cmd).lower()
+    if c in MMC_CODES: return bytes([0xF0, 0x7F, 0x7F, 0x06, MMC_CODES[c], 0xF7])
+    if c == 'locate':
+        s = float(arg or 0)
+        if s < 0: raise AWError('locate is 0 or more seconds')
+        hh, mm, ss, ff = int(s // 3600), int(s % 3600 // 60), int(s % 60), int(round(s % 1 * 30)) % 30
+        return bytes([0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, hh, mm, ss, ff, 0x00, 0xF7])
+    if c == 'arm':
+        tracks = set()
+        for part in str(arg or '').replace(' ', '').split(','):
+            if part in ('', 'none'): continue
+            a, _, b = part.partition('-')
+            tracks.update(range(int(a), int(b or a) + 1))
+        if any(not 1 <= k <= 16 for k in tracks): raise AWError('tracks are 1-16')
+        r = [0, 0, 0]                                        # Track Record Ready bitmap: r0 bit 5 = track 1,
+        for k in tracks:                                     # bit 6 = track 2, then 7 tracks a byte
+            i = k + 4
+            r[i // 7] |= 1 << (i % 7)
+        return bytes([0xF0, 0x7F, 0x7F, 0x06, 0x40, 0x05, 0x4F, 0x03] + r + [0xF7])
+    raise AWError('mmc is play, stop, record, pause, locate SECONDS or arm TRACKS')
+
+
 class Mixer:
     """Named, unit-aware controls on top of AW. All setters verify by reading back."""
 
@@ -785,6 +829,13 @@ class Mixer:
     def slot_out(self, n, src=None): return self._code(1366 + int(n) - 1, src)
     def omni_out(self, n, src=None): return self._code(1362 + int(n) - 1, src)
     def rec_input(self, track, src=None): return self._code(1346 + int(track) - 1, src)
+
+    def mmc(self, cmd, arg=None):
+        """The recorder's transport over MMC (see mmc_message). The AW answers nothing; check by ear or camera."""
+        self.aw.send(mmc_message(cmd, arg))
+        time.sleep(0.1)                          # the AW drops an MMC message sent right after another
+        return str(cmd).lower()
+
     def effect_input(self, fx, src=None): return self._code(1344 + int(fx) - 1, src)
 
     # effects

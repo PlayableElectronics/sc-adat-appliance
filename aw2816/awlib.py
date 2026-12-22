@@ -601,6 +601,21 @@ def take_clock(msgs, on_realtime):
     return rest
 
 
+def position_relay(send):
+    """An on_realtime that also remembers the AW's song position and sends it again in front of every Continue.
+    The AW2816 sends Song Position when it locates or stops, never with Continue (checked 2026-12-22: locate, play
+    -> Continue alone; Stop -> SPP). A follower started after the locate missed it and landed on a stale position:
+    silence or a different offset on every start."""
+    last = [None]
+    def relay(m):
+        m = bytes(m)
+        if m[0] == 0xF2: last[0] = m
+        elif m[0] == 0xFA: last[0] = bytes([0xF2, 0, 0])        # Start = the top
+        elif m[0] == 0xFB and last[0] is not None: send(last[0])
+        send(m)
+    return relay
+
+
 MMC_CODES = {'stop': 0x01, 'play': 0x02, 'record': 0x06, 'rec': 0x06, 'pause': 0x09}
 
 

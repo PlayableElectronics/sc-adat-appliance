@@ -745,5 +745,14 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(awbridge.extra(aw, 38, 24)[1], 'pan in8 -10')
         self.assertEqual(awbridge.extra(aw, 49, 10), (None, None))
 
+    def test_position_relay_resends_position_before_continue(self):
+        out = []; r = awlib.position_relay(out.append)
+        r(b'\xfb')                                      # Continue before any position: passed on alone
+        r(b'\xf2\x4f\x15'); r(b'\xfc')                  # locate, stop
+        r(b'\xfb'); r(b'\xf8')
+        self.assertEqual(out, [b'\xfb', b'\xf2\x4f\x15', b'\xfc', b'\xf2\x4f\x15', b'\xfb', b'\xf8'])
+        out.clear(); r(b'\xfa'); r(b'\xfc'); r(b'\xfb')    # after a Start, Continue resumes from the top
+        self.assertEqual(out, [b'\xfa', b'\xfc', b'\xf2\x00\x00', b'\xfb'])
+
 if __name__ == '__main__':
     unittest.main()

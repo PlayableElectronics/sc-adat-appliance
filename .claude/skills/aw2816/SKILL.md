@@ -93,8 +93,15 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 - An MMC disarm also clears the METER page's INPUT buttons (INDI monitor). Press them again (`/aw/key`) if a
   track must be heard unarmed. The AW ignores MMC's track-input-monitor field.
 - Record from stop: locate, arm, `record`. "play, then record" recorded nothing. A-B REPEAT does not loop under MMC play.
-- Rustel following the AW's clock lands at a different offset each start (-61 ms once, +110..190 ms after;
-  MTC trials +124..147 ms): no fixed delay fixes it. Free-running Rustel vs its own click is exact (0.1 ms).
+- **The AW sends Song Position only on locate and on stop, never together with Continue.** A follower started after
+  the locate never learns where it is: a random offset every start, sometimes silence. The bridge fixes it
+  (`awlib.position_relay`): it caches the last SPP and resends it before each Continue (Start resets it to 0). With
+  it four starts landed at +318, +318, +318, +317 ms: consistent, so a fixed shift is valid. Never MTC slave (froze
+  the AW once and lost the unsaved song).
+- Takes recorded before that fix sit off the grid (tides pass 1: ~330 ms early); later passes shift every follow start
+  to match (`PASS1_SHIFT` in tides-16.sh, 0.158 bars). Check the new part against an old track, by ear last.
+- After `mmc=record`/`play`, wait for Rustel's "Locked" line; no lock in ~5 s = the AW didn't start: stop, locate,
+  re-arm, try again (tides-16.sh does this, 3 tries). Rustel logs one Lost/Locked mid-pass every take: harmless.
 - The AW's tempo map must match the score (the user sets it; check SPP on clockmon).
 - Memory writes make the AW drop clock ticks (~20 ms each): recording passes run no moves (static setup), all moves
   go in the mix pass. No memory reads while the clock runs (replies stall it ~80 ms).
@@ -106,7 +113,15 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 2. Locate, arm (pass 1/2), start Rustel following, `mmc=record` (or `play` for the mix pass / `NOREC=1`).
 3. Finish: stop, 1.5 s, disarm twice, stop Rustel (TERM twice).
 - Rustel's 8 ADAT outs -> AW inputs 1-8 -> tracks 1-8 dry; analog sources (0-Coast on input 3) go via a bus, not
-  DIR. Slot outs carry only RDR1-8.
+  DIR. Slot outs carry only RDR1-8: ADAT outs 7 and 8 set to RDR7/RDR8 are TRACKS 7/8, not bus 8. To capture an
+  input, point a slot at DIR n for the test and set it back.
+- DIR outs are post-fader: the pass-2 setup pulls unused input faders to -inf, so an input it didn't expect is silent.
+- INPUT MONITOR AUTO: an armed track plays back its old audio while the AW plays, and monitors its input only when
+  recording or stopped. To hear an input while playing, INDI + the track's INPUT button; set AUTO back after.
+- Ensemble Oscillator on NerdSEQ MIDI ch 1 (transpose -12, it plays an octave up); 0-Coast on ch 2 (-9). Both into
+  analog input 3. Check the EO's quantizer is chromatic before a take (it was set to a 7-note scale once).
+- Killing a script: a TERM'd `sh` runs its trap only after its current `sleep` ends; kill the sleep child too
+  (`pkill -P PID sleep`), or a stale script keeps sending stop/disarm into the next run.
 - The 0-Coast is tuned so MIDI 44 plays F3: the score sends it `transpose: -9`. Its decay is short; a long tail
   fools pitch tracking.
 - Rustel silently drops a `$:` line built with a ternary or a spread: check that every voice plays.
@@ -120,6 +135,10 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 - **A scene holds the stereo master and every fader.** Read `Mixer.fader('st')` and set it to the intended level
   (the baseline has -28 dB) BEFORE storing. A scene stored at -inf mutes every automix play.
 - Recall: select the number, `RECALL`.
+- **Store the scene again after every new track**: the song's scene holds the new track's fader at -inf (pass-2
+  setups pull it down), and AUTOMIX recalls the scene on every play. Recall, set the new fader, store, save.
+- A scene recall also resets the slot outs. To capture other sources over ADAT during a play, DISABLE AUTOMIX first,
+  or the 0:00 recall puts the scene's routing back and the capture records the wrong channels.
 
 ## AUTOMIX (manual ch. 9, printed pp.133-144)
 

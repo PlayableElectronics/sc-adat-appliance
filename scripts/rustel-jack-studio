@@ -12,7 +12,7 @@ fi
 mkdir -p "$state_dir"
 
 if ! jack_lsp >/dev/null 2>&1; then
-  jackd -r -m -dalsa -d"${JACK_DEVICE:-hw:CARD=Digi9652,DEV=0}" \
+  jackd ${JACK_RT:--R -P70} -m -dalsa -d"${JACK_DEVICE:-hw:CARD=Digi9652,DEV=0}" \
     -r"${JACK_SAMPLE_RATE:-48000}" -p"${JACK_PERIOD_FRAMES:-128}" \
     -n"${JACK_PERIODS:-2}" -i"${JACK_INPUTS:-26}" -o"${JACK_OUTPUTS:-26}" \
     >"$jack_log" 2>&1 &

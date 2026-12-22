@@ -607,13 +607,16 @@ class Mixer:
                 'post': not self.aw.get_bit(272 + i, int(aux) - 1)}
 
     def route(self, name, dest, state=None):
-        """Input to BUS 1-8 ('bus3') or stereo ('st')."""
+        """Input or effect return to BUS 1-8 ('bus3'); inputs also to stereo ('st'). The panel switches a bus PAIR
+        ('3 4' sets bus3 and bus4); the channel's pan then places it between them. Return bytes 348/349 were mapped
+        with the panel log (2026-12-22)."""
         kind, k, _ = channel(name)
-        if kind != 'in': raise AWError('routing is mapped for in1-8')
+        if kind not in ('in', 'rtn'): raise AWError('routing is mapped for in1-8 and rtn1-2')
         d = str(dest).lower()
-        if d == 'st': addr, bit = 351, k - 1
-        elif d.startswith('bus') and d[3:].isdigit() and 1 <= int(d[3:]) <= 8: addr, bit = 324 + k - 1, int(d[3:]) - 1
-        else: raise AWError('destination is bus1-8 or st')
+        if d == 'st' and kind == 'in': addr, bit = 351, k - 1
+        elif d.startswith('bus') and d[3:].isdigit() and 1 <= int(d[3:]) <= 8:
+            addr, bit = (324 if kind == 'in' else 348) + k - 1, int(d[3:]) - 1
+        else: raise AWError('destination is bus1-8' + (' or st' if kind == 'in' else ' (return to stereo is not mapped)'))
         if state is not None: self.aw.set_bit(addr, bit, state)
         return self.aw.get_bit(addr, bit)
 

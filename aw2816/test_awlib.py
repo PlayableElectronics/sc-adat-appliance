@@ -160,6 +160,9 @@ class Controls(unittest.TestCase):
         self.assertEqual(fake.mem[298 + 9], 1 << 4)
         self.assertTrue(m.route('in4', 'bus3', True)); self.assertEqual(fake.mem[327], 4)
         self.assertTrue(m.route('in4', 'st', True)); self.assertEqual(fake.mem[351], 8)
+        m.route('rtn1', 'bus3', True); m.route('rtn1', 'bus4', True); self.assertEqual(fake.mem[348] & 12, 12)
+        self.assertTrue(m.route('rtn2', 'bus4', True)); self.assertEqual(fake.mem[349] & 8, 8)
+        self.assertRaises(awlib.AWError, m.route, 'rtn1', 'st', True)
         self.assertEqual(m.group('rtn1', 'mute', 'G'), 'G'); self.assertEqual(fake.mem[1277 + 24], 4)
         self.assertIsNone(m.group('rtn1', 'mute', 'none'))
         self.assertEqual(m.fade('st', 2.5), 2.5); self.assertEqual(fake.mem[1333], 25)
@@ -489,6 +492,17 @@ class PanelLogTests(unittest.TestCase):
         b.panel.flush(force=True)
         self.assertIn('bar 37 beat 2.50', out.getvalue()); self.assertIn('in3 (clap) fader', out.getvalue())
         self.assertTrue(logged and logged[0].startswith('panel: '))
+
+
+    def test_bridge_live_tweak_keeps_forwarding(self):
+        import awbridge, io, json
+        fake, m = mixer()
+        b = awbridge.Bridge(m.aw, verbose=False, log=lambda s: None, moves=io.StringIO())
+        b.panel.names = {'in3': 'clap'}; b.mode = 'forward'
+        b.on_setup(json.dumps({'cmds': [['/aw/fader', 'bus1', -3], ['/aw/send', 'clap', 6, -25]]}))
+        self.assertEqual(b.mode, 'forward')
+        self.assertAlmostEqual(m.fader('bus1')['db'], -3, delta=.6)
+        self.assertAlmostEqual(m.send('in3', 6)['db'], -25, delta=1)
 
 
 class UndoTests(unittest.TestCase):

@@ -88,6 +88,7 @@ The near-term items are:
 | 2026-12-22 | AW2816 track channels from a score: dynamics (922 + 8 x index), EQ/DYN ON (479/917 + 1 for mon9-16, + 2 for mon1-8), pans (356 + index), track pairs (1306); setups with `tracks` and `recin`, dry recording inputs, lanes on MIDI ch 15. First 16-track piece (rick-16) |
 | 2026-12-22 | Rustel patch 0007: MIDI Song Position, so Rustel follows the AW recorder started mid-song (SPP + Continue); tides-16 recorded at AW bar 141, kick within 0.4 ms of the grid |
 | 2026-12-22 | AW2816 AUTOMIX driven end to end by key remote + camera: a score's mix pass recorded as automix (faders/sends, then pans), verified by playback; procedure in the `aw2816` skill (`.claude/skills/aw2816/SKILL.md`) |
+| 2026-12-22 | AW2816 bridge setups as a batch (one read, changed writes only, one checking re-read: ~2x faster) and panel keys through the bridge (`/aw/key`). An MTC-slave test froze the AW and lost the unsaved song; tides rebuilt and the song is saved after every step (`~/aw2816/awsave.py`). MTC slave dropped |
 | 2026-12-22 | `rustel-jack-start`/`-studio` start JACK realtime (`-R -P70`, was `-r`): a full 4-minute print went from 1-4 xruns to none |
 | 2026-12-21 | Group bus processing from the score: EQ and dynamics per AW strip through `awSetup` (stereo pairs share a dynamics type) |
 | 2026-12-21 | `./lab rec`: segmented session recorder on the host JACK (Rustel + AW) |

@@ -26,6 +26,10 @@ for physical things (cables, power, the camera's aim) and for musical calls: the
   analysis (disk ~80%). The user's audio never goes to GitHub.
 - **Stop only what you started.** Stop Rustel with TERM twice and wait; SIGKILL of a JACK client hung jackd.
 - Ignore the LOW BATTERY warning on screen.
+- **Save the song** (`~/aw2816/awsave.py`, read both photos) after every take, pass and scene store, and before any
+  MIDI or sync experiment. A crash loses everything since the last save: an MTC test froze the AW and the power
+  cycle lost a whole unsaved song (16 + 8 tracks, automix, scene, tempo map).
+- **No MTC slave.** The AW chasing time code made from Rustel's clock froze it (4th start). MTC stays MASTER.
 
 ## Tools
 
@@ -38,7 +42,12 @@ for physical things (cables, power, the camera's aim) and for musical calls: the
 | `~/aw2816/awkey.py KEY...` | press panel keys (`--list`); names: F1-F5, UP/DOWN/LEFT/RIGHT, ENTER, CANCEL, SEL1-8, MONI1-8, MON9-16, STORE, RECALL, SCENE+/SCENE-, AUTOMIX, PLAY, STOP, REC, ... |
 | `~/aw2816/awshot.py NAME` | photo of the screen -> `~/aw2816/cam/NAME.jpg` (then Read it) |
 | `~/aw2816/awcursor.py NAME` | films 2 s; top = screen, bottom = frame difference: what blinks (cursor, armed buttons) shows white |
+| `~/aw2816/awsave.py` | saves the current song (SONG, F1, SAVE, OK), photos `cam/save-confirm.jpg` / `save-done.jpg`, ends on METER |
 | `~/aw2816/clockmon.py SECS` | logs the AW's clock and the score's CCs; prints Start/Continue/SPP, tick count, gaps > 30 ms |
+
+The bridge also takes `/aw/key` in a setup's commands (awtweak `key=DOWN,ENTER`), so keys work while it holds the
+port. Setups of more than 4 commands run as a batch: one read of the AW, writes only where values differ, then one
+re-read that checks every write (`AW.begin_batch`/`end_batch`; ~2x faster than a verified write each).
 
 Without the bridge, small Python against awlib is fine; with it, everything goes through awtweak/OSC. Quick MMC
 without the bridge:
@@ -52,8 +61,13 @@ without the bridge:
 - **The cursor keeps its column when moving between rows.** Navigate from a known corner (e.g. LEFT x5 = the left end
   of a row) instead of counting from wherever it was.
 - Armed REC buttons and scene numbers blink: one frame can catch the off phase. Film it (awcursor) before concluding.
+- **Never leave the AW on the Song List page**: it ignores MMC there (locate, arm, record). Go back to METER.
+- Pages: SONG key -> F1 Song List (LOAD / SAVE / NEW SONG), F4 Tempo Map. The tempo map needs the data dial: the
+  user enters it. PAN key -> F3 Pair: each release asks "ARE YOU SURE" (`RIGHT ENTER`). MIDI key -> F1 Setup 1:
+  MTC MASTER/SLAVE, MMC mode.
 - Popups: the highlighted (thick) button is the default. `RIGHT ENTER` = OK in "ARE YOU SURE" boxes where CANCEL is
   default; the scene title box is `DOWN ENTER` = OK. Photograph to check which is highlighted.
+- A stray ENTER after a popup has closed acts on the page: on METER it toggles READY 1 (fix: MMC `arm none`).
 
 ## Memory map in one screen (edit buffer = scene layout)
 
@@ -76,6 +90,11 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 - Locate has 1/30 s resolution. Wait ~1-1.5 s after locate before arm or play.
 - Arm messages SET exactly the named tracks (not toggles). After Stop, wait 1.5 s and send the disarm twice: a disarm
   right after Stop is ignored, and an armed track plays its input, so a good take looks silent.
+- An MMC disarm also clears the METER page's INPUT buttons (INDI monitor). Press them again (`/aw/key`) if a
+  track must be heard unarmed. The AW ignores MMC's track-input-monitor field.
+- Record from stop: locate, arm, `record`. "play, then record" recorded nothing. A-B REPEAT does not loop under MMC play.
+- Rustel following the AW's clock lands at a different offset each start (-61 ms once, +110..190 ms after;
+  MTC trials +124..147 ms): no fixed delay fixes it. Free-running Rustel vs its own click is exact (0.1 ms).
 - The AW's tempo map must match the score (the user sets it; check SPP on clockmon).
 - Memory writes make the AW drop clock ticks (~20 ms each): recording passes run no moves (static setup), all moves
   go in the mix pass. No memory reads while the clock runs (replies stall it ~80 ms).
@@ -88,11 +107,15 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 3. Finish: stop, 1.5 s, disarm twice, stop Rustel (TERM twice).
 - Rustel's 8 ADAT outs -> AW inputs 1-8 -> tracks 1-8 dry; analog sources (0-Coast on input 3) go via a bus, not
   DIR. Slot outs carry only RDR1-8.
+- The 0-Coast is tuned so MIDI 44 plays F3: the score sends it `transpose: -9`. Its decay is short; a long tail
+  fools pitch tracking.
+- Rustel silently drops a `$:` line built with a ternary or a spread: check that every voice plays.
 - Check a take short: kick timing at a few bars, meters on the METER page, not a full listen.
 
 ## Scenes
 
-- Store: `STORE`, `SCENE+`/`SCENE-` to a free number (00 is read-only; the number blinks until stored), `STORE`,
+- Store: `SCENE+`/`SCENE-` to a free number FIRST, then `STORE` (on 00 it only says read-only: dismiss with one
+  ENTER), the number blinks until stored, `STORE` again,
   title box `DOWN ENTER` (OK). Check the header shows the number steady.
 - **A scene holds the stereo master and every fader.** Read `Mixer.fader('st')` and set it to the intended level
   (the baseline has -28 dB) BEFORE storing. A scene stored at -inf mutes every automix play.
@@ -117,6 +140,8 @@ Record a score's moves:
 5. Quick proof before a long pass: a 45 s run of the score's start, or a verified `Mixer.fader` write during a
    short play (refused = channel not selected).
 6. Run the pass (MMC play works). Stop -> "Update Mix? ARE YOU SURE" -> `RIGHT ENTER` = OK (`ENTER` = CANCEL).
+   After OK, REC is already off. **Film it (awcursor) before any check play**: one more ENTER re-arms REC, and the
+   check's own test moves get recorded (cancel that "Update Mix" with `ENTER`).
 7. Verify by playback, not the Event List (the list doesn't follow an MMC locate): set the control by hand, play a few
    seconds where the score moves it, read it back with `Mixer`; compare with the value the score gives at that bar.
 

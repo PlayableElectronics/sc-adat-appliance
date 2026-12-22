@@ -175,7 +175,7 @@ def setup_commands(spec):
     for n, src in spec.get('slots', {}).items(): cmds.append(['/aw/slot', int(n), src])
     cmds += [list(c) for c in spec.get('cmds', [])]
     for c in cmds:
-        if c[0] not in awosc.HANDLERS: raise AWError('unknown command %s' % c[0])
+        if c[0] not in awosc.HANDLERS and c[0] != '/aw/key': raise AWError('unknown command %s' % c[0])
     return cmds
 
 
@@ -189,13 +189,27 @@ def apply_setup(mixer, spec, log=print):
         if paired:
             raise AWError('track channels %s are paired on the AW: unpair them (Pair page, REC MONI)' %
                           ', '.join('%d-%d' % (2 * k + 1, 2 * k + 2) for k in paired))
-    for c in cmds:
-        nkeys, fn = awosc.HANDLERS[c[0]]
-        keys, rest = c[1:1 + nkeys], c[1 + nkeys:]
-        try:
-            fn(mixer, keys, rest[0] if rest else None)
-        except (AWError, ValueError, KeyError, IndexError) as e:
-            raise AWError('%s %s: %s' % (c[0], ' '.join(map(str, c[1:])), e))
+    # one batch: the edit buffer is read once, only values that differ are written, and all of them are checked in
+    # one read at the end (a 631-command setup took ~40 s writing and reading back every value, 2026-12-22)
+    batch = len(cmds) > 4 and hasattr(mixer.aw, 'begin_batch')
+    if batch: mixer.aw.begin_batch()
+    try:
+        for c in cmds:
+            if c[0] == '/aw/key':        # panel keys, pressed in order (e.g. a meter-page INPUT button after a disarm)
+                for k in c[1:]:
+                    if str(k).upper() not in awlib.KEYS: raise AWError('/aw/key: unknown key %s' % k)
+                for k in c[1:]: mixer.aw.key(str(k))
+                if batch: mixer.aw._refresh()
+                continue
+            nkeys, fn = awosc.HANDLERS[c[0]]
+            keys, rest = c[1:1 + nkeys], c[1 + nkeys:]
+            try:
+                fn(mixer, keys, rest[0] if rest else None)
+            except (AWError, ValueError, KeyError, IndexError) as e:
+                raise AWError('%s %s: %s' % (c[0], ' '.join(map(str, c[1:])), e))
+        if batch: mixer.aw.end_batch()
+    finally:
+        if batch: mixer.aw._cache = None
     for c, want in sorted(dyn_types(spec).items()):
         got = mixer.dyn(c)['type']
         if got != want:
@@ -248,7 +262,7 @@ class Bridge:
                     apply_setup(self.m, {'cmds': cmds}, self.log)
             except AWError as e:
                 self.log('tweak failed: %s' % e); return
-            if any(c[0] != '/aw/mmc' for c in cmds):    # transport alone changes no state, and a reread stalls the
+            if any(c[0] not in ('/aw/mmc', '/aw/key') for c in cmds):    # transport alone changes no state, and a reread stalls the
                 with self.port_lock: self.load_state()  # AW's clock (~80 ms a reply); under the lock: else the reader
                                                         # takes its replies
             self.log('tweak applied: %s' % spec['cmds']); return

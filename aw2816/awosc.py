@@ -108,6 +108,8 @@ HANDLERS = {
     '/aw/insrc': (1, lambda m, k, v: [str(m.input_source(int(k[0]), v))]),
     '/aw/slot': (1, lambda m, k, v: [str(m.slot_out(int(k[0]), v))]),
     '/aw/omni': (1, lambda m, k, v: [str(m.omni_out(int(k[0]), v))]),
+    '/aw/recin': (1, lambda m, k, v: [str(m.rec_input(int(k[0]), v))]),
+    '/aw/mmc': (1, lambda m, k, v: [m.mmc(k[0], v)]),
     '/aw/fx': (1, lambda m, k, v: [json.dumps(m.fx_info(int(k[0])))]),
     '/aw/fx/load': (1, lambda m, k, v: [m.fx_load(int(k[0]), v)['type_name']]),
     '/aw/fx/bypass': (1, lambda m, k, v: [int(m.fx_bypass(int(k[0]), None if v is None else bool(v)))]),

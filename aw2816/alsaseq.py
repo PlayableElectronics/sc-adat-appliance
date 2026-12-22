@@ -2,7 +2,7 @@
 
 Other programs (Rustel's midin('AW Surface'), aseqdump -p 'AW Surface') subscribe to it like to any MIDI device.
 """
-import ctypes, ctypes.util
+import ctypes, ctypes.util, threading
 
 _EV = 28                    # sizeof(snd_seq_event_t)
 _QUEUE_DIRECT, _SUBSCRIBERS, _UNKNOWN = 253, 254, 253
@@ -23,9 +23,13 @@ class SeqPort:
         self.enc = ctypes.c_void_p()
         if lib.snd_midi_event_new(64, ctypes.byref(self.enc)) < 0: raise OSError('cannot make a MIDI encoder')
         self.ev = ctypes.create_string_buffer(_EV)
+        self.lock = threading.Lock()                     # the clock and the surface send from different threads
 
     def send(self, data):
         """Raw MIDI bytes (complete channel messages) to every subscriber, at once."""
+        with self.lock: self._send(data)
+
+    def _send(self, data):
         lib, ev = self.lib, self.ev
         lib.snd_midi_event_reset_encode(self.enc)
         for b in bytes(data):

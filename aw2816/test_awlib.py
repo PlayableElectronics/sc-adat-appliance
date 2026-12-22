@@ -505,6 +505,46 @@ class PanelLogTests(unittest.TestCase):
         self.assertAlmostEqual(m.send('in3', 6)['db'], -25, delta=1)
 
 
+class RecorderSync(unittest.TestCase):
+    def test_mmc_messages(self):
+        self.assertEqual(awlib.mmc_message('play'), bytes.fromhex('f07f7f0602f7'))
+        self.assertEqual(awlib.mmc_message('arm', '1'), bytes.fromhex('f07f7f0640054f03200000f7'))
+        self.assertEqual(awlib.mmc_message('arm', '1-8'), bytes.fromhex('f07f7f0640054f03603f00f7'))
+        self.assertEqual(awlib.mmc_message('arm', '9,16'), bytes.fromhex('f07f7f0640054f0300' + '40' + '40' + 'f7'))
+        self.assertEqual(awlib.mmc_message('arm', 'none'), bytes.fromhex('f07f7f0640054f03000000f7'))
+        self.assertEqual(awlib.mmc_message('locate', 65.5), bytes.fromhex('f07f7f06440601000105' + '0f' + '00f7'))
+        with self.assertRaises(AWError): awlib.mmc_message('arm', '17')
+        with self.assertRaises(AWError): awlib.mmc_message('rewind')
+
+    def test_frames_keep_realtime_in_order(self):
+        data = b'\xf2\x00\x00\xfa\xf8\xf1\x10\xf8'
+        self.assertEqual(awlib.frames(data)[0], [b'\xf2\x00\x00', b'\xf1\x10'])
+        self.assertEqual(awlib.frames(data, True)[0], [b'\xf2\x00\x00', b'\xfa', b'\xf8', b'\xf1\x10', b'\xf8'])
+
+    def test_bridge_passes_the_aws_clock_on(self):
+        import awbridge, io, types
+        fake, m = mixer()
+        sent, lines = [], []
+        surface = types.SimpleNamespace(seq=types.SimpleNamespace(send=lambda d: sent.append(bytes(d))), feed=lambda c: c)
+        b = awbridge.Bridge(m.aw, verbose=False, log=lines.append, surface=surface, moves=io.StringIO())
+        self.assertIsNotNone(fake.on_realtime)
+        fake.out = [b'\xf2\x00\x00', b'\xfa', b'\xf8', b'\xf1\x10', b'\xf8', b'\xfc']
+        with b.port_lock: b.drain(0)
+        self.assertEqual(sent, [b'\xf2\x00\x00', b'\xfa', b'\xf8', b'\xf8', b'\xfc'])     # MTC dropped
+        b.panel.flush(force=True)
+        self.assertFalse([l for l in lines if 'unknown' in l])
+
+    def test_transport_and_recorder_input_as_live_tweaks(self):
+        import awbridge, io, json
+        fake, m = mixer()
+        b = awbridge.Bridge(m.aw, verbose=False, log=lambda s: None, moves=io.StringIO())
+        b.mode = 'forward'
+        b.on_setup(json.dumps({'cmds': [['/aw/recin', 1, 'DIR1'], ['/aw/mmc', 'arm', '1-8'], ['/aw/mmc', 'play']]}))
+        self.assertEqual(m.rec_input(1), 'DIR1')
+        self.assertEqual(fake.mmc, [awlib.mmc_message('arm', '1-8'), awlib.mmc_message('play')])
+        self.assertEqual(b.mode, 'forward')
+
+
 class UndoTests(unittest.TestCase):
     def setUp(self):
         import awbridge, awpanel, tempfile

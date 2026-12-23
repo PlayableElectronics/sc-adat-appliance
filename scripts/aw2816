@@ -10,12 +10,14 @@ Usage: ./lab aw <awctl command ...>    e.g. ./lab aw status, ./lab aw fader in1 
                                                run the OSC bridge (foreground)
        ./lab aw undo [N|play] [--list]   take back the last N panel moves (default 1), or all of the last play
                                         (through the running awbridge.py, else straight to the AW)
+       ./lab aw mcp                      MCP server on stdio (aw2816/README.md)
        ./lab aw test [--hw]             offline tests; --hw also runs the hardware test
                                         (empty test song loaded; it changes then restores settings)
 Device: $AW_MIDI (default /dev/snd/midiC2D0). See aw2816/README.md.
 EOF
     ;;
   osc) shift; exec python3 "$ROOT/aw2816/awosc.py" "$@" ;;
+  mcp) exec python3 "$ROOT/aw2816/awmcp.py" ;;
   undo) shift; exec python3 "$ROOT/aw2816/awpanel.py" "$@" ;;
   test)
     shift

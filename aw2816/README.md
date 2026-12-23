@@ -1,4 +1,4 @@
-# AW2816 control (MIDI library, CLI, OSC bridge)
+# AW2816 control (MIDI library, CLI, MCP server, OSC bridge)
 
 This folder controls a Yamaha AW2816 from Debian over USB-MIDI. It is built on the measured address map,
 [`../live-processor/aw2816/address-map.json`](../live-processor/aw2816/address-map.json); see
@@ -11,6 +11,9 @@ writes to the mixer.
 | File | Purpose |
 |---|---|
 | `awlib.py` | `RawMidi` (ALSA rawmidi), `AW` (memory read/write, keys, function calls, snapshot/restore), `Mixer` (named controls with units) |
+| `awcmd.py` | one command layer for the CLI, the MCP server, `awtweak.py` and the bridge: direct when the MIDI port is free, else through the running bridge |
+| `awmcp.py` | MCP server for agents, `./lab aw mcp` (stdio) |
+| `awcam.py` | the AW's screen through the webcam, with everything that blinks visible |
 | `awctl.py` | command line, also run as `./lab aw ...` |
 | `awosc.py` | OSC bridge, `./lab aw osc` (UDP 127.0.0.1:9216 by default) |
 | `fakeaw.py` | simulated AW2816 for offline tests |
@@ -22,7 +25,8 @@ writes to the mixer.
 - MIDI cable both ways, set on the MIDI screen: Rx/Tx channel 1, PARAMETER CHANGE RX and TX on, BULK on, ECHO off.
   Program Change RX is needed for program-change scene recall; function calls don't need it.
 - The device is `/dev/snd/midiC2D0` (Midiplus MidiLink Mini). Override with `AW_MIDI` or `--dev`.
-- Only one program can hold the MIDI port at a time: stop the OSC bridge before running `awctl`.
+- Only one program can hold the MIDI port at a time. While a score's `awbridge.py` runs, the recorder commands, `extfx`,
+  `overview` and `do` go through it; the older `awctl` commands need the port, so use `do` for those.
 
 ## Examples
 
@@ -40,6 +44,65 @@ writes to the mixer.
 ./lab aw key HOME ; ./lab aw key AUX5 F1   # press panel keys
 ./lab aw snapshot before.json ; ./lab aw restore before.json
 ```
+
+## Recorder: transport, punch in, undo
+
+```sh
+./lab aw locate 12.5 ; ./lab aw play 30 ; ./lab aw stop      # stop also disarms
+./lab aw record 9,10 12.5              # locate, arm exactly these tracks, record
+./lab aw punch 12.5 16 9               # auto punch: the AW records track 9 between the two points
+./lab aw punch 12.5 16 9 --mmc         # the same timed from here, with 2 s pre-roll
+./lab aw punch 12.5 16 9 --rehearse    # nothing is recorded
+./lab aw undotake ; ./lab aw redotake  # the last recording (./lab aw undo takes back panel moves)
+```
+
+Each command returns when the AW has confirmed it over its MIDI clock, or fails (`awlib.Transport`). Use auto punch when
+the edges matter: it overwrites the song's In/Out points. The MMC punch's edges were read as up to 25 ms early.
+`undotake` undoes the last recording whatever it was, so only use it right after a take that really happened.
+
+Measured on 2026-12-23, and now used instead of fixed waits:
+
+| Step | AW's answer | Rule |
+|---|---|---|
+| Locate | Song Position after ~40 ms | an arm within 30 ms of it is ignored (0.1 s is used) |
+| Play, record | Start/Continue within 5 ms | `record` with no track armed does nothing, silently |
+| Stop | Stop in 5 ms, then Song Position: 80 ms, 0.84 s after a take | a disarm before that position is ignored |
+| Stop when stopped | none | |
+| AUTO PUNCH key | jumps to the pre-roll point | REC + PLAY counts from 0.3 s later (0.4 s is used); MMC record is ignored; locate is refused while it is on; the key is ignored while the take is being written |
+| Song List page | none: MMC is ignored | about 4.5 s to open from METER |
+| Key press | none | 5 ms down, 5 ms up is enough (15 and 30 ms are used) |
+| Memory write | none (read back) | 2 ms between messages is reliable, 0 loses bytes (5 ms is used) |
+
+## External effects
+
+AUX 1-4 are free for outboard effects (AUX 5 and 6 feed the internal ones):
+
+```sh
+./lab aw extfx 3 --returns 7,8         # AUX 3 -> OMNI OUT 3 -> your box -> analog jacks 7+8 -> stereo mix
+./lab aw send mon3 3 -10 --on          # then open sends
+```
+
+OMNI OUT 3 and 4 carry AUX 3 and 4 by default. A return uses that input's strip, so its ADAT channel is off meanwhile.
+The return's own send to the same AUX is switched off, because it would loop. The MCP tool `aw_ext_fx` with `off` puts
+everything back. In a score: `awSetup({ ext: { 3: { returns: [7, 8] } } })`, then `send` and `throws` with aux 3.
+Checked on the AW by readback on 2026-12-23; not yet with a real effect box connected.
+
+## MCP server
+
+`./lab aw mcp` gives an agent 13 tools: status, channel, effects, external effects, transport, punch, screen photo, keys
+(with a photo after), save song, scene recall, snapshot/restore, panel undo and raw commands. Register it once:
+
+```sh
+claude mcp add --scope user aw2816 -- ~/projects/sc-adat-appliance/lab aw mcp
+```
+
+Each call opens the MIDI port, works and closes it, or goes through the running bridge.
+
+The camera view keeps the darkest value of the last second, so the blinking cursor, armed buttons and scene numbers are
+always visible. It uses about 60% of a CPU core, stops by itself after 5 minutes, and the MCP server stops it before a
+recording.
+
+The AW has no MIDI message for the data dial. Selecting another song in the list needs a hand on the desk.
 
 ## Levels and EQ
 
@@ -110,6 +173,8 @@ The setup travels as one OSC message at the start of the score.
 `awbridge.py` holds the AW's MIDI port and passes on what is safe. It knows no song. The protocol is in its
 docstring:
 - **Channel 1** passes through the factory CTL table: faders, masters, AUX 5 sends.
+- **Channel 14** carries the sends to AUX 1-4 (external effects) and their masters, in dB.
+- **Channel 15** carries the track channels.
 - **Channel 16** carries AUX 6 sends, effect feedback, pan, and faders and sends in dB.
 - **Everything else is refused**, including the all-notes-off Rustel sends on all 16 channels when it stops.
 
@@ -203,6 +268,10 @@ and translates part names from the running score (`{"cmds": [["/aw/fader", "bus2
 Checked 2026-12-21 at the desk with the `aw-bus` score (kick on input 1, bass on input 2, a pair in the test song):
 every value read back as set, and the mixed-type pair was refused with the error above.
 
+`/aw/do` with a JSON list of `awcmd.py` commands does the same and answers: `/aw/doing` at once, then `/aw/done` with the
+results or the error. Transport commands run beside the clock relay. After a write the bridge updates its copy of the
+mixer instead of reading it all again (1 s before).
+
 ## Safety
 
 - Every setter reads the value back. The AW2816 silently refuses out-of-range values, so a refused write
@@ -217,7 +286,7 @@ every value read back as set, and the mixed-type pair was refused with the error
 
 ## Verified
 
-- Offline: 23 tests (`./lab aw test`).
+- Offline: 74 tests (`./lab aw test`), about 15 s.
 - Hardware: 4 tests against the empty test song. Each run restores the edit buffer byte for byte.
 - All 41 effect types: every factory program was loaded and the decoded values compared with the AW2816
   screen through a webcam. Delays of up to 2730 ms (Mono/Mod/LCR/Dist->Delay) and Ring Mod OSC FREQ are 32-bit

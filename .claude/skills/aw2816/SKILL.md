@@ -26,10 +26,21 @@ for physical things (cables, power, the camera's aim) and for musical calls: the
   analysis (disk ~80%). The user's audio never goes to GitHub.
 - **Stop only what you started.** Stop Rustel with TERM twice and wait; SIGKILL of a JACK client hung jackd.
 - Ignore the LOW BATTERY warning on screen.
-- **Save the song** (`~/aw2816/awsave.py`, read both photos) after every take, pass and scene store, and before any
+- **Save the song** (`aw_save_song`, or `~/aw2816/awsave.py open` + `confirm`; read the photo in between) after every take, pass and scene store, and before any
   MIDI or sync experiment. A crash loses everything since the last save: an MTC test froze the AW and the power
   cycle lost a whole unsaved song (16 + 8 tracks, automix, scene, tempo map).
 - **No MTC slave.** The AW chasing time code made from Rustel's clock froze it (4th start). MTC stays MASTER.
+
+## Use the MCP tools first
+
+The `aw2816` MCP server (`./lab aw mcp`, registered for Claude Code) covers most work: `aw_status`, `aw_channel`, `aw_fx`,
+`aw_ext_fx`, `aw_transport`, `aw_punch`, `aw_screen`, `aw_keys` (presses, then returns the photo), `aw_save_song`,
+`aw_scene_recall`, `aw_snapshot`, `aw_undo_panel`, `aw_command`. They work with or without a running bridge. Without the
+MCP server, the same commands are `./lab aw play|stop|record|locate|arm|punch|undotake|extfx|screen|overview|do`.
+
+- **`undo_take` undoes the last recording, whatever it was.** Only right after a take that really happened.
+- **The camera costs ~60% of a CPU core**: no photos during a take, and `awcam.py stop` before one.
+- **The data dial can't be sent over MIDI**: to load another song, ask the user to select it with the dial.
 
 ## Tools
 
@@ -40,9 +51,8 @@ for physical things (cables, power, the camera's aim) and for musical calls: the
 | `aw2816/awbridge.py` | holds the port during a score: CC lanes -> AW, setup JSON over OSC, clock -> ALSA "AW Surface", panel log |
 | `~/audio-study/live/lab/awtweak.py` | live changes through the bridge: `mmc=play|stop|record|locate:SECS|arm:1-8|arm:none`, `bus1=-1`, ... |
 | `~/aw2816/awkey.py KEY...` | press panel keys (`--list`); names: F1-F5, UP/DOWN/LEFT/RIGHT, ENTER, CANCEL, SEL1-8, MONI1-8, MON9-16, STORE, RECALL, SCENE+/SCENE-, AUTOMIX, PLAY, STOP, REC, ... |
-| `~/aw2816/awshot.py NAME` | photo of the screen -> `~/aw2816/cam/NAME.jpg` (then Read it) |
-| `~/aw2816/awcursor.py NAME` | films 2 s; top = screen, bottom = frame difference: what blinks (cursor, armed buttons) shows white |
-| `~/aw2816/awsave.py` | saves the current song (SONG, F1, SAVE, OK), photos `cam/save-confirm.jpg` / `save-done.jpg`, ends on METER |
+| `~/aw2816/awshot.py NAME` | photo of the screen -> `~/aw2816/cam/NAME.jpg` (then Read it); the blinking cursor always shows |
+| `~/aw2816/awsave.py open`, then `confirm` | saves the current song: read `cam/save-open.jpg` (must say Will Save Current Song) before confirming; ends on METER |
 | `~/aw2816/clockmon.py SECS` | logs the AW's clock and the score's CCs; prints Start/Continue/SPP, tick count, gaps > 30 ms |
 
 The bridge also takes `/aw/key` in a setup's commands (awtweak `key=DOWN,ENTER`), so keys work while it holds the
@@ -56,11 +66,9 @@ without the bridge:
 ## Seeing and pressing
 
 - Press, then photograph, then read the photo before the next step. Never chain a long key sequence blind.
-- The cursor outline barely shows in a single photo: use `awcursor.py`. A cursor on an already highlighted button
-  is invisible; infer it from the path you took.
+- The cursor is the thick outline: photos keep the darkest of the last second, so blinking things always show.
 - **The cursor keeps its column when moving between rows.** Navigate from a known corner (e.g. LEFT x5 = the left end
   of a row) instead of counting from wherever it was.
-- Armed REC buttons and scene numbers blink: one frame can catch the off phase. Film it (awcursor) before concluding.
 - **Never leave the AW on the Song List page**: it ignores MMC there (locate, arm, record). Go back to METER.
 - Pages: SONG key -> F1 Song List (LOAD / SAVE / NEW SONG), F4 Tempo Map. The tempo map needs the data dial: the
   user enters it. PAN key -> F3 Pair: each release asks "ARE YOU SURE" (`RIGHT ENTER`). MIDI key -> F1 Setup 1:
@@ -87,12 +95,12 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 - The lab binary is `~/.local/lib/rustel-jack/rustel`, built from `~/src/rustel-recon` (v0.1.12 with
   `patches/rustel/` 0001-0007 applied; `scripts/build-rustel-jack` rebuilds that from a clean clone). A change to
   Rustel goes back into the repo as the next numbered patch.
-- Locate has 1/30 s resolution. Wait ~1-1.5 s after locate before arm or play.
-- Arm messages SET exactly the named tracks (not toggles). After Stop, wait 1.5 s and send the disarm twice: a disarm
-  right after Stop is ignored, and an armed track plays its input, so a good take looks silent.
+- Locate has 1/30 s resolution. The transport commands wait for the AW's own confirmation: add no sleeps.
+- Arm messages SET exactly the named tracks (not toggles). A raw MMC disarm
+  right after Stop is ignored (`stop` waits until it counts), and an armed track plays its input, so a good take looks silent.
 - An MMC disarm also clears the METER page's INPUT buttons (INDI monitor). Press them again (`/aw/key`) if a
   track must be heard unarmed. The AW ignores MMC's track-input-monitor field.
-- Record from stop: locate, arm, `record`. "play, then record" recorded nothing. A-B REPEAT does not loop under MMC play.
+- Record from stop: locate, arm, `record`. Punch in while playing: `aw_punch` (auto = exact edges; mmc = up to ~25 ms early). A-B REPEAT does not loop under MMC play.
 - **The AW sends Song Position only on locate and on stop, never together with Continue.** A follower started after
   the locate never learns where it is: a random offset every start, sometimes silence. The bridge fixes it
   (`awlib.position_relay`): it caches the last SPP and resends it before each Continue (Start resets it to 0). With
@@ -111,7 +119,7 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 `~/audio-study/live/lab/rick-16.sh` / `tides-16.sh PASS` are the models:
 1. Setup play (AW stopped): the bridge applies the score's `awSetup`, every write checked; that play's moves dropped.
 2. Locate, arm (pass 1/2), start Rustel following, `mmc=record` (or `play` for the mix pass / `NOREC=1`).
-3. Finish: stop, 1.5 s, disarm twice, stop Rustel (TERM twice).
+3. Finish: stop, disarm, stop Rustel (TERM twice).
 - Rustel's 8 ADAT outs -> AW inputs 1-8 -> tracks 1-8 dry; analog sources (0-Coast on input 3) go via a bus, not
   DIR. Slot outs carry only RDR1-8: ADAT outs 7 and 8 set to RDR7/RDR8 are TRACKS 7/8, not bus 8. To capture an
   input, point a slot at DIR n for the test and set it back.
@@ -159,7 +167,7 @@ Record a score's moves:
 5. Quick proof before a long pass: a 45 s run of the score's start, or a verified `Mixer.fader` write during a
    short play (refused = channel not selected).
 6. Run the pass (MMC play works). Stop -> "Update Mix? ARE YOU SURE" -> `RIGHT ENTER` = OK (`ENTER` = CANCEL).
-   After OK, REC is already off. **Film it (awcursor) before any check play**: one more ENTER re-arms REC, and the
+   After OK, REC is already off. **Photograph it before any check play**: one more ENTER re-arms REC, and the
    check's own test moves get recorded (cancel that "Update Mix" with `ENTER`).
 7. Verify by playback, not the Event List (the list doesn't follow an MMC locate): set the control by hand, play a few
    seconds where the score moves it, read it back with `Mixer`; compare with the value the score gives at that bar.

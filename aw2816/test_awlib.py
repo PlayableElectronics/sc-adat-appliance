@@ -512,7 +512,7 @@ class RecorderSync(unittest.TestCase):
         self.assertEqual(awlib.mmc_message('arm', '1-8'), bytes.fromhex('f07f7f0640054f03603f00f7'))
         self.assertEqual(awlib.mmc_message('arm', '9,16'), bytes.fromhex('f07f7f0640054f0300' + '40' + '40' + 'f7'))
         self.assertEqual(awlib.mmc_message('arm', 'none'), bytes.fromhex('f07f7f0640054f03000000f7'))
-        self.assertEqual(awlib.mmc_message('locate', 65.5), bytes.fromhex('f07f7f06440601000105' + '0f' + '00f7'))
+        self.assertEqual(awlib.mmc_message('locate', 65.5), bytes.fromhex('f07f7f06440601600105' + '0f' + '00f7'))
         with self.assertRaises(AWError): awlib.mmc_message('arm', '17')
         with self.assertRaises(AWError): awlib.mmc_message('rewind')
 
@@ -753,6 +753,172 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(out, [b'\xfb', b'\xf2\x4f\x15', b'\xfc', b'\xf2\x4f\x15', b'\xfb', b'\xf8'])
         out.clear(); r(b'\xfa'); r(b'\xfc'); r(b'\xfb')    # after a Start, Continue resumes from the top
         self.assertEqual(out, [b'\xfa', b'\xfc', b'\xf2\x00\x00', b'\xfb'])
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        self.fake, self.m = mixer(); self.t = awlib.Transport(self.m.aw)
+
+    def test_waits_for_the_aw(self):
+        self.assertEqual(self.t.locate(10.01), 10)                    # 1/30 s steps
+        self.t.arm('9'); self.assertEqual(self.t.record(), 'recording'); self.assertTrue(self.t.is_running())
+        self.t.stop(); self.assertFalse(self.t.is_running()); self.t.arm('none')
+        self.assertEqual(self.fake.log, ['arm', 'record', 'stop', 'disarm'])
+
+    def test_record_without_armed_tracks_is_an_error(self):
+        with self.assertRaisesRegex(AWError, 'no track armed'): self.t.record()
+
+    def test_punch_records_only_the_passage_and_always_disarms(self):
+        r = self.t.punch(1, 1.1, '16', pre=0.1, post=0.05)
+        self.assertEqual(self.fake.log, ['arm', 'play', 'in', 'out', 'stop', 'disarm']); self.assertTrue(r['recorded'])
+        self.fake.log.clear(); self.t.punch(1, 1.1, '16', pre=0.1, post=0, play=True)
+        self.assertNotIn('in', self.fake.log); self.assertNotIn('arm', self.fake.log)
+        for bad in ((2, 1, '16'), (0, 1, ''), (0, 1, '17'), (0, 1, 'none')):
+            self.fake.log.clear()
+            with self.assertRaises(AWError): self.t.punch(*bad)
+            self.assertEqual(self.fake.log, [])                        # refused before anything moved
+
+    def test_auto_punch_sets_the_points(self):
+        self.t.auto_punch(3, 5, '9')
+        K = awlib.KEYS
+        self.assertEqual(self.fake.keys[:4], [K['SET'] + (True,), K['IN'] + (True,), K['IN'] + (False,), K['SET'] + (False,)])
+        self.assertEqual(self.fake.keys[5], K['OUT'] + (True,))
+        self.assertEqual(sum(k == K['PUNCH'] + (True,) for k in self.fake.keys), 2)      # on, and off again
+        self.assertEqual(self.fake.log, ['arm', 'record', 'disarm'])
+
+    def test_stop_from_another_thread_ends_a_punch(self):
+        import threading, time
+        err = []
+        self.t.pump = False; stop = threading.Event()                   # a reader thread, as in the bridge
+        def read():
+            while not stop.is_set(): self.m.aw.poll(0); time.sleep(.001)
+        def punch():
+            try: self.t.punch(1, 60, '16', pre=0.05)
+            except AWError as e: err.append(str(e))
+        threads = [threading.Thread(target=f) for f in (read, punch)]
+        for x in threads: x.start()
+        time.sleep(.6); t0 = time.time(); self.t.stop(); threads[1].join(3); took = time.time() - t0
+        stop.set(); threads[0].join()
+        self.assertEqual(err, ['cancelled by a stop']); self.assertLess(took, 2)
+        self.assertEqual(self.fake.log[-2:], ['stop', 'disarm']); self.assertFalse(self.fake.running)
+
+
+class ExternalFx(unittest.TestCase):
+    def test_loop_and_back(self):
+        fake, m = mixer(); fake.mem[1334 + 6] = 30; m.send('in7', 3, db=-6, on=True); m.route('in7', 'st', False)
+        before_mem = list(fake.mem)
+        before = m.ext_fx(3, returns=[7, 8], level=-3)
+        self.assertEqual((m.omni_out(3), m.fader('aux3')['db']), ('AUX3', 0.0))
+        self.assertEqual((m.input_source(7), m.input_source(8), m.pan('in7'), m.pan('in8')), ('AD7', 'AD8', -16, 16))
+        self.assertFalse(m.send('in7', 3)['on'])                       # no loop
+        self.assertTrue(m.route('in7', 'st')); self.assertAlmostEqual(m.fader('in7')['db'], -3, delta=.3)
+        m.ext_fx_off(json.loads(json.dumps(before)))
+        self.assertEqual(fake.mem, before_mem)
+        for bad in (dict(aux=5), dict(aux=1, omni=5), dict(aux=1, returns=[9]), dict(aux=1, returns=[1, 1])):
+            with self.assertRaises(AWError): m.ext_fx(**bad)
+
+    def test_in_a_score_setup(self):
+        import awbridge
+        spec = {'inputs': {'1': {'src': 'SLOT1', 'pan': 0, 'sends': {'3': {'post': True}}}},
+                'cmds': [['/aw/fader', 'in7', -138]] * 5 + [['/aw/extfx', 3, {'returns': [7, 8], 'level': -3}]]}
+        fake, m = mixer()
+        for _ in range(2):                                            # a second play of the same score
+            awbridge.apply_setup(m, spec, log=lambda s: None)
+            self.assertEqual((m.input_source(7), m.omni_out(3)), ('AD7', 'AUX3')); self.assertAlmostEqual(m.fader('in7')['db'], -3, delta=.3)
+
+    def test_lanes_for_aux_1_to_4(self):
+        import awbridge
+        aw = mixer()[1].aw
+        for cc, want in ((1, 'aux1 mon1 +0.0 dB'), (64, 'aux4 mon16 +0.0 dB'), (65, 'aux1 in1 +0.0 dB'), (96, 'aux4 in8 +0.0 dB'), (99, 'aux3 master +0.0 dB')):
+            self.assertEqual(awbridge.extra_aux(aw, cc, 114)[1], want)
+        self.assertEqual(awbridge.extra_aux(aw, 120, 0), (None, None))   # Rustel's all-sound-off at stop
+        fake, m = mixer(); b = awbridge.Bridge(m.aw, verbose=False, log=lambda s: None); b.mode, b.started = 'forward', True
+        b.on_cc(13, 34, 74); self.assertAlmostEqual(m.send('mon2', 3)['db'], -20, delta=1)
+
+
+class CommandTests(unittest.TestCase):
+    def bridge(self):
+        import awbridge, awpanel
+        fake, m = mixer(); self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        b = awbridge.Bridge(m.aw, verbose=False, log=lambda s: None, journal=awpanel.Journal(self.tmp.name + '/u'))
+        with b.port_lock: b.load_state()
+        b.panel.names = {'in3': 'clap'}
+        return fake, m, b
+
+    def test_bridge_follows_writes_without_rereading(self):
+        fake, m, b = self.bridge(); reads = []
+        real = m.aw._read_chunk; m.aw._read_chunk = lambda a, n: (reads.append(n), real(a, n))[1]
+        self.assertAlmostEqual(b.do([['/aw/fader', 'clap', -10]])[0], -10, delta=.5)       # a part name
+        self.assertLess(sum(reads), 10); self.assertEqual(b.state, fake.mem)
+        b.do([['/aw/fx/load', 1, 'Stereo Delay']]); self.assertEqual(b.state, fake.mem)       # a recall: reread
+        reads.clear(); st = b.do([['/aw/status']])[0]
+        self.assertEqual(reads, []); self.assertEqual(st['fx'][0]['type'], 'Stereo Delay')     # from the copy
+        self.assertEqual(st['inputs']['in3']['db'], m.fader('in3')['db'])
+
+    def test_transport_through_the_bridge(self):
+        fake, m, b = self.bridge()
+        self.assertEqual(b.do([['/aw/locate', 5], ['/aw/arm', '1-8'], ['/aw/record'], ['/aw/stop'], ['/aw/arm', 'none']])[0], 5)
+        self.assertEqual(fake.log, ['arm', 'record', 'stop', 'disarm'])
+        with self.assertRaisesRegex(AWError, 'unknown command'): b.do([['/aw/fader', 'in1', 0], ['/aw/nope']])
+        self.assertEqual(m.fader('in1')['raw'], 101)
+
+    def test_do_over_osc(self):
+        fake, m, b = self.bridge(); got = []
+        b.on_do(json.dumps([['/aw/pan', 'in1', 5]]), lambda p, *a: got.append((p,) + a))
+        b.on_do(json.dumps([['/aw/pan', 'in1', 99]]), lambda p, *a: got.append((p,) + a))
+        self.assertEqual(got[:2], [('/aw/doing',), ('/aw/done', '{"ok": [5]}')])
+        self.assertIn('error', json.loads(got[3][1]))
+
+    def test_batch_still_checks_skipped_values(self):
+        fake, m = mixer()
+        m.aw.begin_batch(); fake.mem[33] = 7                            # changed behind our back
+        m.aw.write(33, [101])                                           # looks unchanged: not sent
+        with self.assertRaises(AWError): m.aw.end_batch()
+
+
+class McpTests(unittest.TestCase):
+    def setUp(self):
+        import awcmd, awmcp
+        from unittest import mock
+        self.fake, self.m = mixer(); self.mcp = awmcp; t = awlib.Transport(self.m.aw); m = self.m
+        class S:
+            via = 'direct'
+            def do(self, cmds, timeout=60): return [awcmd.run(m, t, c) for c in cmds]
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        for p in (mock.patch.object(awcmd, 'Session', S), mock.patch.object(awmcp, 'STATE', tmp.name)):
+            p.start(); self.addCleanup(p.stop)
+
+    def call(self, name, **a):
+        r = self.mcp.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': a}})['result']
+        return r.get('isError', False), r['content'][0]['text']
+
+    def test_protocol(self):
+        h = self.mcp.handle
+        self.assertEqual(h({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 'x'}})['result']['protocolVersion'], 'x')
+        self.assertIsNone(h({'method': 'notifications/initialized'}))
+        for t in h({'id': 2, 'method': 'tools/list'})['result']['tools']:
+            self.assertLessEqual(set(t['inputSchema']['required']), set(t['inputSchema']['properties']))
+        self.assertIn('error', h({'id': 3, 'method': 'tools/call', 'params': {'name': 'nope'}}))
+        self.assertIn('error', h({'id': 4, 'method': 'resources/list'}))
+
+    def test_tools(self):
+        bad, r = self.call('aw_channel', channel='mon3', db=-6, sends={'3': -10}, eq={'low': {'type': 'HPF', 'f': 80, 'filt': True}})
+        self.assertFalse(bad, r); self.assertAlmostEqual(self.m.send('mon3', 3)['db'], -10, delta=.5); self.assertTrue(self.m.eq_on('mon3'))
+        self.assertAlmostEqual(json.loads(self.call('aw_status', section='tracks')[1])['tracks']['mon3']['db'], -6, delta=.5)
+        self.assertEqual(json.loads(self.call('aw_fx', fx=1, load='Stereo Delay', mix=80)[1])['mix'], 80)
+        self.assertFalse(self.call('aw_transport', action='record', tracks='16', seconds=3)[0])
+        self.assertFalse(self.call('aw_transport', action='stop')[0]); self.assertFalse(self.fake.armed)
+        self.assertTrue(self.call('aw_transport', action='record')[0])        # no tracks named
+        self.assertTrue(self.call('aw_channel', channel='in1', volume=3)[0]); self.assertTrue(self.call('aw_channel', channel='in99', db=0)[0])
+
+    def test_ext_fx_and_back(self):
+        mem = list(self.fake.mem)
+        self.assertFalse(self.call('aw_ext_fx', aux=3, returns=[7])[0]); self.assertTrue(self.call('aw_ext_fx', aux=3)[0])
+        self.assertFalse(self.call('aw_ext_fx', aux=3, off=True)[0]); self.assertEqual(self.fake.mem, mem)
+        self.assertTrue(self.call('aw_ext_fx', aux=3, off=True)[0])
+
 
 if __name__ == '__main__':
     unittest.main()

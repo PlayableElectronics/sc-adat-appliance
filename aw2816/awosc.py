@@ -15,6 +15,8 @@ the resulting value, on the same path, to the sender. Errors come back as /aw/er
   /aw/fx/load i:fx s|i:program               /aw/fx/param i:fx s:name [f|s:value]
   /aw/fx/bypass i:fx [i:0/1]
   /aw/scene/recall i:n                       /aw/key s:KEY ...
+  /aw/play /aw/stop /aw/record  /aw/locate f:secs  /aw/arm s:tracks  /aw/punch/in /aw/punch/out  /aw/punch f f s:tracks
+  /aw/autopunch f f s:tracks  /aw/take/undo /aw/take/redo  /aw/mark  /aw/status  /aw/extfx i:aux s:json   (awcmd.py)
   /aw/subscribe [i:port]                     panel changes -> /aw/changed i:addr i:value, /aw/bit i:addr i:bit i:0/1
                                              readable too: /aw/fader s:ch f:dB, /aw/on s:ch i:0/1, /aw/pan s:in i:-16..16
                                              anything not decoded -> /aw/raw s:hex
@@ -128,6 +130,8 @@ def _osc_val(v):
 
 
 class Bridge:
+    transport = None
+
     def __init__(self, mixer, sock, log=None, surface=None):
         self.m, self.sock, self.log = mixer, sock, log or (lambda *a: None)
         self.subscribers = set()
@@ -155,6 +159,11 @@ class Bridge:
                     if str(k).upper() not in awlib.KEYS: raise AWError('unknown key %s' % k)
                 for k in args: self.m.aw.key(str(k))
                 self.reply(addr, path, *args); return True
+            import awcmd                                     # recorder, external effects, status (JSON answers)
+            if path in awcmd.TRANSPORT or path in awcmd.MEMORY:
+                if self.transport is None: self.transport = awlib.Transport(self.m.aw)
+                r = awcmd.run(self.m, self.transport, [path] + [json.loads(a) if str(a)[:1] in '{[' else a for a in args])
+                self.reply(addr, path, r if isinstance(r, (str, int, float)) else json.dumps(r)); return True
             if path not in HANDLERS: raise AWError('unknown path')
             nkeys, fn = HANDLERS[path]
             if len(args) < nkeys: raise AWError('needs %d argument(s) before the value' % nkeys)

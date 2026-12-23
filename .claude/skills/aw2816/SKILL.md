@@ -83,6 +83,7 @@ Faders: in1-8 33-40, mon1-16 41-56, rtn, st 59, aux masters 60-65, bus masters 6
 top +6; master curve (st/aux/bus): top = 0 dB (`MASTER_DB`). AUX sends 74 + 6*i + (aux-1) (i = 26-channel index,
 in1 = 0, mon1 = 8). Pan 356 + i (value + 16), st balance 384. EQ 484 + 16*i, dynamics 922 + 8*i. ON: monitors
 265 (1-8) / 264 (9-16). Effects: fx1 name 1122, params 1138+, bypass 1182 (fx2 1246). Track pairs 1306. Input pairs 1304.
+Stereo output dynamics: 1114-1121 (same layout), on = 921 bit 7. Return 1 EQ on = 483 bit 4. Not in `Mixer` yet.
 Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 
 ## Transport (MMC) and the clock
@@ -161,6 +162,10 @@ Record a score's moves:
    scene at 0:00, and AUTOMIX recalls it on every play (when starting mid-song too).
 2. NEW MIX -> confirm OK. Check F4 Event List, SCENE/LIB filter: `00:00:00.000 SCENE nn`.
 3. ENABLE on; OVERWRITE set to exactly what this pass should write (others off, so earlier passes stay).
+   **One layer and one fader view per pass** (probed 2026-12-23): tracks 1-8 or 9-16, and with the normal view (`HOME`)
+   faders + pans, with `AUX5`/`AUX6` lit (press it BEFORE the SELs) only that send. Everything else is refused silently:
+   an earlier pass lost all sends this way. `~/audio-study/live/lab/tides-automix-rec.py` does checked passes,
+   `tides-automix-check.py` compares playback with the score.
 4. **Arm REC first, then `MONI1-8` and `SEL1`..`SEL8`.** SEL pressed before REC, or before switching AUTO REC ->
    REC, doesn't count; writes to unselected channels are refused while recording. The bridge doesn't verify writes,
    so a refused pass looks fine and records nothing.

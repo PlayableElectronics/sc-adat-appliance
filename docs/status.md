@@ -80,6 +80,7 @@ The near-term items are:
 | Date | Work |
 |---|---|
 | 2026-12-23 | AW2816 connection: measured waits instead of fixed ones (locate + arm + record 0.5 s), confirmed transport, punch in (auto and MMC), take undo/redo, external effects on AUX 1-4, an MCP server (`./lab aw mcp`), and a camera view that always shows the blinking cursor. Not yet tried: a real effect box, and a full score pass with the shorter waits |
+| 2026-12-23 | tides mixed on the AW: EQ, dynamics, automix with sends (scene 11, four checked passes); `aw_save_song` presses ENTER only on the Song List page |
 | 2026-12-21 | AW2816 measured address map (camera + MIDI); control library, `./lab aw` CLI and OSC bridge |
 | 2026-12-21 | AW2816 driven from a Rustel score: `awbridge.py` (CC moves within ~2 ms of the audio, checked setup over OSC) |
 | 2026-12-21 | AW2816 map finished (bus masters, monitor ON, compander, effect details by camera); panel moves come back over OSC (CC, bit and byte formats decoded) |

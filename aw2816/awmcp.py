@@ -106,7 +106,11 @@ def t_save(a):
     """Two steps with a look in between: the box must say Will Save Current Song."""
     if a['step'] == 'open':
         do(['/aw/stop'], ['/aw/key', 'METER'], ['/aw/chord', 'SHIFT', 'SONG'])      # opens the list with the cursor on SAVE
-        time.sleep(5.5); do(['/aw/key', 'ENTER']); time.sleep(.5)    # leaving the mixer and reading the list takes 4.5 s
+        time.sleep(5.5)                                                            # leaving the mixer takes 4.5 s
+        try: do(['/aw/locate', 0])                       # the Song List page ignores MMC: an answer means it isn't open
+        except AWError: pass
+        else: raise AWError('the Song List page did not open; ENTER not pressed (on METER it would arm track 1). Try again')
+        do(['/aw/key', 'ENTER']); time.sleep(.5)
         return [photo(), {'type': 'text', 'text': 'If the box says "Will Save Current Song", call step=confirm. Else step=cancel.'}]
     if a['step'] == 'confirm':
         do(['/aw/key', 'RIGHT', 'ENTER']); time.sleep(10); p = photo()

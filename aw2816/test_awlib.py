@@ -913,6 +913,13 @@ class McpTests(unittest.TestCase):
         self.assertTrue(self.call('aw_transport', action='record')[0])        # no tracks named
         self.assertTrue(self.call('aw_channel', channel='in1', volume=3)[0]); self.assertTrue(self.call('aw_channel', channel='in99', db=0)[0])
 
+    def test_save_presses_enter_only_on_the_song_list(self):
+        from unittest import mock
+        with mock.patch.object(self.mcp.time, 'sleep'), mock.patch.object(self.mcp, 'photo', lambda: {'type': 'image', 'text': ''}):
+            bad, r = self.call('aw_save_song', step='open')             # the simulated AW answers locate: not on the list
+        self.assertTrue(bad); self.assertIn('did not open', r)
+        self.assertNotIn(awlib.KEYS['ENTER'] + (True,), self.fake.keys)
+
     def test_ext_fx_and_back(self):
         mem = list(self.fake.mem)
         self.assertFalse(self.call('aw_ext_fx', aux=3, returns=[7])[0]); self.assertTrue(self.call('aw_ext_fx', aux=3)[0])

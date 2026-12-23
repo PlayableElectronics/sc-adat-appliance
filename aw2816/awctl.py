@@ -12,11 +12,18 @@ Examples:
   awctl.py scene recall 3         awctl.py key HOME           awctl.py key AUX5 F2
   awctl.py snapshot before.json   awctl.py restore before.json
   awctl.py read 1334 8            awctl.py types
+Recorder (also while a score's bridge runs; each waits until the AW has done it):
+  awctl.py play [SECS]   stop   locate SECS   arm 1-8|none   record 9,10 [SECS]   punchin   punchout   mark
+  awctl.py punch 12.5 16 9 [--mmc] [--rehearse]     re-record track 9 from 12.5 s to 16 s
+  awctl.py undotake      redotake
+External effects, screen, anything else:
+  awctl.py extfx 3 --returns 7,8 [--omni 3] [--level 0]
+  awctl.py screen [NAME]          awctl.py overview           awctl.py do '["/aw/recin", 9, "BUS8"]' ...
 Device: --dev or $AW_MIDI (default /dev/snd/midiC2D0); MIDI channel: --channel (default 1).
 """
 import argparse, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import awlib
+import awcam, awcmd, awlib
 from awlib import AW, AWError, Mixer, RawMidi
 
 
@@ -107,6 +114,28 @@ def run(m, a):
     raise AWError('unknown command')
 
 
+def session_commands(a):
+    """The commands of an awcmd subcommand, or None for the older ones, which need the MIDI port themselves."""
+    c = a.cmd
+    at = [['/aw/locate', a.secs]] if getattr(a, 'secs', None) is not None else []
+    simple = {'stop': [['/aw/stop'], ['/aw/arm', 'none']], 'punchin': [['/aw/punch/in']], 'punchout': [['/aw/punch/out']],
+              'undotake': [['/aw/take/undo']], 'redotake': [['/aw/take/redo']], 'mark': [['/aw/mark']],
+              'overview': [['/aw/status']], 'position': [['/aw/position']]}
+    if c in simple: return simple[c]
+    if c == 'play': return at + [['/aw/play']]
+    if c == 'locate': return at
+    if c == 'arm': return [['/aw/arm', a.tracks]]
+    if c == 'record': return at + [['/aw/arm', a.tracks], ['/aw/record']]
+    if c == 'punch':
+        return [['/aw/punch', a.start, a.end, a.tracks, {'play': a.rehearse}] if a.mmc else
+                ['/aw/autopunch', a.start, a.end, a.tracks, {'rehearse': a.rehearse}]]
+    if c == 'extfx':
+        opt = {'returns': [int(x) for x in a.returns.split(',') if x], 'level': a.level, **({'omni': a.omni} if a.omni else {})}
+        return [['/aw/extfx', a.aux, opt]]
+    if c == 'do': return [json.loads(x) for x in a.commands]
+    return None
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--dev', default=None)
@@ -139,6 +168,17 @@ def parser():
     q = s.add_parser('scene'); q.add_argument('action', choices=['recall', 'store']); q.add_argument('n', type=int)
     q.add_argument('--yes', action='store_true')
     q = s.add_parser('key'); q.add_argument('keys', nargs='+')
+    for name in ('stop', 'punchin', 'punchout', 'undotake', 'redotake', 'mark', 'overview', 'position'): s.add_parser(name)
+    q = s.add_parser('play'); q.add_argument('secs', nargs='?', type=float)
+    q = s.add_parser('locate'); q.add_argument('secs', type=float)
+    q = s.add_parser('arm'); q.add_argument('tracks')
+    q = s.add_parser('record'); q.add_argument('tracks'); q.add_argument('secs', nargs='?', type=float)
+    q = s.add_parser('punch'); q.add_argument('start', type=float); q.add_argument('end', type=float); q.add_argument('tracks')
+    q.add_argument('--mmc', action='store_true', help='timed from here instead of the AW\'s auto punch'); q.add_argument('--rehearse', action='store_true')
+    q = s.add_parser('extfx'); q.add_argument('aux', type=int); q.add_argument('--returns', default='')
+    q.add_argument('--omni', type=int); q.add_argument('--level', type=float, default=0)
+    q = s.add_parser('screen'); q.add_argument('name', nargs='?', default='screen')
+    q = s.add_parser('do'); q.add_argument('commands', nargs='+', help='JSON lists (awcmd.py)')
     s.add_parser('keys'); s.add_parser('types'); s.add_parser('setup')
     for name in ('snapshot', 'restore'):
         q = s.add_parser(name); q.add_argument('file')
@@ -152,10 +192,17 @@ def main(argv=None, port=None):
     try:
         if a.cmd in ('keys', 'types'):
             out = run(None, a)
+        elif a.cmd == 'screen':
+            out = awcam.shot(a.name, 'held')
+        elif session_commands(a) is not None:
+            if port: raise AWError('needs a session')
+            with awcmd.Session(a.dev) as ses:
+                out = ses.do(session_commands(a), timeout=600)
+            out = out[0] if len(out) == 1 else [json.dumps(x) if isinstance(x, (dict, list)) else x for x in out]
         else:
             m = Mixer(AW(port or RawMidi(a.dev), channel=a.channel))
             out = run(m, a)
-    except AWError as e:
+    except (AWError, awcam.CamError) as e:
         print('awctl: %s' % e, file=sys.stderr); return 1
     if a.json or not isinstance(out, (str, list)):
         print(json.dumps(out, indent=None if a.json else 1))

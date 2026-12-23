@@ -14,7 +14,13 @@ Moves, MIDI CCs on "Midi Through":
               CC 31-38  input 1-8 pan, value 0 = L16, 64 = centre, 127 = R16
               CC 41-48  input 1-8 fader in dB; CC 51-58 send to AUX 5 in dB; CC 61-68 send to AUX 6 in dB
                         (value 0 = off, else dB = value / 2 - 57)
+  channel 15  track channels 1-16: CC n fader, 20+n AUX 5, 40+n AUX 6 (dB), 60+n pan
+  channel 14  AUX 1-4, the sends to external effects, in dB: CC (a-1)*16+n track n to AUX a; CC 64+(a-1)*8+n input n to
+              AUX a; CC 96+a AUX a master
   Anything else is refused, including the all-notes-off Rustel sends on every channel when it stops.
+
+Commands, OSC /aw/do with a JSON list of awcmd.py commands (./lab aw, awtweak.py, the MCP server): answered at once with
+/aw/doing and, when done, /aw/done {"ok": [results]} or {"error": text}. Transport commands wait for the AW's confirmation.
 
 Setup, an OSC /dirt/play message with an `awsetup` key holding JSON (the prelude's awSetup() makes it):
   {"bars": 53,                                   song length: the bridge stops forwarding after it (unless --forever)
@@ -33,7 +39,7 @@ already applied is skipped, and the moves go through from the first bar. run-aw.
 import hashlib, json, os, re, socket, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import awlib, awosc, awpanel
+import awcmd, awlib, awosc, awpanel
 from awlib import AW, AWError, Mixer, RawMidi, db_to_fader, position_relay
 
 FACTORY = set(range(1, 9)) | set(range(21, 30)) | set(range(102, 110))
@@ -81,6 +87,17 @@ def extra_mon(aw, cc, v):
     label = 'off' if db is None else '%+.1f dB' % db
     if kind == 0: return pc(aw, 41 + n - 1, [raw]), 'fader mon%d %s' % (n, label)
     return pc(aw, 74 + 6 * i + 3 + kind, [raw]), 'aux%d mon%d %s' % (4 + kind, n, label)
+
+
+def extra_aux(aw, cc, v):
+    """A channel-14 CC: a send to AUX 1-4 (external effects) or its master, as (bytes, description) or (None, None)."""
+    db = None if v == 0 else v / 2 - 57
+    label = 'off' if db is None else '%+.1f dB' % db
+    if 97 <= cc <= 100: return pc(aw, 60 + cc - 97, [awlib.db_to_master(db)]), 'aux%d master %s' % (cc - 96, label)
+    if 1 <= cc <= 64: aux, n, i, c = (cc - 1) // 16 + 1, (cc - 1) % 16 + 1, 8 + (cc - 1) % 16, 'mon'
+    elif 65 <= cc <= 96: aux, n, i, c = (cc - 65) // 8 + 1, (cc - 65) % 8 + 1, (cc - 65) % 8, 'in'
+    else: return None, None
+    return pc(aw, 74 + 6 * i + aux - 1, [0 if db is None else db_to_fader(db)]), 'aux%d %s%d %s' % (aux, c, n, label)
 
 
 EQ_KEYS = ('type', 'f', 'q', 'gain_db', 'filt')        # in the order they are written (type first: it decides the rest)
@@ -175,11 +192,11 @@ def setup_commands(spec):
     for n, src in spec.get('slots', {}).items(): cmds.append(['/aw/slot', int(n), src])
     cmds += [list(c) for c in spec.get('cmds', [])]
     for c in cmds:
-        if c[0] not in awosc.HANDLERS and c[0] != '/aw/key': raise AWError('unknown command %s' % c[0])
+        if not awcmd.known(c[0]): raise AWError('unknown command %s' % c[0])
     return cmds
 
 
-def apply_setup(mixer, spec, log=print):
+def apply_setup(mixer, spec, log=print, transport=None):
     """Run a setup; every write is read back by the library. Raises AWError on the first failure."""
     cmds = setup_commands(spec)
     trs = sorted(int(n) for n in spec.get('tracks', {}))
@@ -195,26 +212,25 @@ def apply_setup(mixer, spec, log=print):
     if batch: mixer.aw.begin_batch()
     try:
         for c in cmds:
-            if c[0] == '/aw/key':        # panel keys, pressed in order (e.g. a meter-page INPUT button after a disarm)
-                for k in c[1:]:
-                    if str(k).upper() not in awlib.KEYS: raise AWError('/aw/key: unknown key %s' % k)
-                for k in c[1:]: mixer.aw.key(str(k))
-                if batch: mixer.aw._refresh()
+            if c[0] in awcmd.TRANSPORT:  # recorder and panel keys, in order (e.g. a meter-page button after a disarm)
+                awcmd.run(mixer, transport or awlib.Transport(mixer.aw), c)
+                if batch and c[0] in ('/aw/key', '/aw/chord'): mixer.aw._refresh()
                 continue
+            if c[0] in awcmd.MEMORY: awcmd.run(mixer, None, c); continue
             nkeys, fn = awosc.HANDLERS[c[0]]
             keys, rest = c[1:1 + nkeys], c[1 + nkeys:]
             try:
                 fn(mixer, keys, rest[0] if rest else None)
             except (AWError, ValueError, KeyError, IndexError) as e:
                 raise AWError('%s %s: %s' % (c[0], ' '.join(map(str, c[1:])), e))
+        for c, want in sorted(dyn_types(spec).items()):      # in a batch: from the copy read after the recalls
+            got = mixer.dyn(c)['type']
+            if got != want:
+                raise AWError('%s dynamics are %s, not %s: %s is one of a stereo pair on the AW, and a pair shares its '
+                              'dynamics type (give both the same type, or unpair them on the AW)' % (c, got, want, c))
         if batch: mixer.aw.end_batch()
     finally:
         if batch: mixer.aw._cache = None
-    for c, want in sorted(dyn_types(spec).items()):
-        got = mixer.dyn(c)['type']
-        if got != want:
-            raise AWError('%s dynamics are %s, not %s: %s is one of a stereo pair on the AW, and a pair shares its '
-                          'dynamics type (give both the same type, or unpair them on the AW)' % (c, got, want, c))
     return len(cmds)
 
 
@@ -222,9 +238,16 @@ class Bridge:
     def __init__(self, aw, bars=None, forever=False, verbose=True, log=print, surface=None, moves=None, journal=None):
         self.aw, self.m, self.log, self.verbose = aw, Mixer(aw), log, verbose
         self.surface = surface       # awsurface.Surface: REMOTE B moves go to the score's "AW Surface" port
+        self.transport = awlib.Transport(aw, pump=False)     # fed with the clock by whoever reads the port
+        relay = None
         if surface and surface.seq:   # the AW's MIDI clock, Start/Stop, song position go on to the same port, as
-            aw.port.on_realtime = position_relay(surface.seq.send)   # as read (rustel --midi-clock-in 'AW Surface');
+            relay = position_relay(surface.seq.send)                 # as read (rustel --midi-clock-in 'AW Surface');
                                                                       # the position goes again before each Continue
+        def clock(m):
+            if relay: relay(m)                               # first: the follower's timing
+            self.transport.feed(m)
+        aw.port.on_realtime = clock
+        aw.on_write = self.wrote
         self.moves = moves           # a file: every panel move, named and timed (awpanel.py)
         self.applying = False
         self.skipped = 0             # memory writes skipped because the AW already held the value
@@ -256,16 +279,8 @@ class Bridge:
         except ValueError as e:
             self.mode = 'drop'; self.log('setup failed: not JSON (%s)' % e); return
         if set(spec) == {'cmds'}:                # a live tweak (awtweak.py): apply it, keep forwarding the play's moves
-            try:
-                part = {v: k for k, v in self.panel.names.items()}      # part names of the playing score -> in<n>
-                cmds = [[c[0], part.get(str(c[1]), c[1])] + list(c[2:]) if len(c) > 1 else c for c in spec['cmds']]
-                with self.port_lock:
-                    apply_setup(self.m, {'cmds': cmds}, self.log)
-            except AWError as e:
-                self.log('tweak failed: %s' % e); return
-            if any(c[0] not in ('/aw/mmc', '/aw/key') for c in cmds):    # transport alone changes no state, and a reread stalls the
-                with self.port_lock: self.load_state()  # AW's clock (~80 ms a reply); under the lock: else the reader
-                                                        # takes its replies
+            try: self.do(spec['cmds'])
+            except AWError as e: self.log('tweak failed: %s' % e); return
             self.log('tweak applied: %s' % spec['cmds']); return
         if spec.get('bars'): self.bars = int(spec['bars'])
         self.panel.names = {str(k): str(v) for k, v in spec.get('names', {}).items()}
@@ -275,17 +290,57 @@ class Bridge:
         self.log('setup: applying (moves of this play are dropped; play again)')
         try:
             with self.port_lock:
-                self.applying = True
+                self.applying = self.transport.pump = True   # the reader waits for port_lock: read here
                 try:
-                    n = apply_setup(self.m, spec, self.log)  # moves are dropped meanwhile: only the setup uses the port
+                    self.aw.after_batch = None
+                    n = apply_setup(self.m, spec, self.log, self.transport)  # moves are dropped meanwhile: only the setup uses the port
                 finally:
+                    done, self.aw.after_batch = getattr(self.aw, 'after_batch', None), None
+                    if done and self.state is not None: self.state[:] = done     # the setup's own final read
+                    else: self.load_state()
                     self.drain()                 # what the AW sent meanwhile is logged as 'during setup'
-                    self.load_state()
-                    self.applying = False
+                    self.applying = self.transport.pump = False
         except AWError as e:
             self.log('setup failed: %s' % e); return
         self.applied = h
         self.log('setup applied (%d commands, all checked)' % n)
+
+    def wrote(self, addr, values):
+        """The library wrote these bytes (checked): follow them, no reread needed."""
+        if self.state is not None: self.state[addr:addr + len(values)] = values
+
+    def do(self, cmds):
+        """Run awcmd commands while a play goes on; returns their results. Transport and keys run beside the reader
+        thread (the clock keeps flowing); memory commands hold the port, one at a time."""
+        part = {v: k for k, v in self.panel.names.items()}      # part names of the playing score -> in<n>
+        cmds = [[c[0], part.get(str(c[1]), c[1])] + list(c[2:]) if len(c) > 1 else list(c) for c in cmds]
+        for c in cmds:
+            if not awcmd.known(c[0]): raise AWError('unknown command %s' % c[0])
+        if self.transport.pump is False and self.reader is None:       # no reader thread (tests): read as we wait
+            self.transport.pump = True
+        out = []
+        for c in cmds:
+            if c[0] in awcmd.TRANSPORT: out.append(awcmd.run(self.m, self.transport, c)); keys = c[0] in ('/aw/key', '/aw/chord')
+            elif c[0] in ('/aw/status', '/aw/snapshot') and self.state is not None:   # from our copy: no read, so no
+                m = Mixer(AW(self.aw.port, channel=self.aw.ch + 1)); m.aw._cache = list(self.state)     # clock stall
+                out.append(awcmd.run(m, None, c)); keys = False
+            else:
+                keys = False
+                with self.port_lock:
+                    self.aw.recalled = False
+                    out.append(awcmd.run(self.m, None, c))
+                    if self.aw.recalled and self.state is not None: self.load_state()
+            if keys and self.state is not None and not self.transport.running:       # a key can change anything
+                with self.port_lock: self.load_state()
+        return out
+
+    def on_do(self, text, reply):
+        reply('/aw/doing')
+        try: r = {'ok': self.do(json.loads(text))}
+        except (AWError, ValueError, TypeError, IndexError) as e: r = {'error': str(e)}; self.log('command failed: %s' % e)
+        reply('/aw/done', json.dumps(r))
+
+    reader = None
 
     def osc_loop(self, port):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', port))
@@ -300,6 +355,9 @@ class Bridge:
                     lines = self.undo(str(args[0]) if args else '1')
                     for l in lines: self.log('undo: ' + l)
                     s.sendto(awosc.osc_encode('/aw/undone', '\n'.join(lines)), _); continue
+                if path == '/aw/do':             # own thread: a punch takes seconds, and a stop must get through
+                    threading.Thread(target=self.on_do, daemon=True, args=(
+                        str(args[0]), lambda p, *a, to=_: s.sendto(awosc.osc_encode(p, *a), to))).start(); continue
                 if path != '/dirt/play': continue
                 kv = dict(zip(args[0::2], args[1::2]))
                 if 'awsetup' in kv: self.on_setup(str(kv['awsetup']))
@@ -369,6 +427,7 @@ class Bridge:
         if ch == 0 and cc in FACTORY: data, what = bytes([0xB0 | self.aw.ch, cc, v]), 'cc %d=%d' % (cc, v)
         elif ch == 15: data, what = extra(self.aw, cc, v)
         elif ch == 14: data, what = extra_mon(self.aw, cc, v)
+        elif ch == 13: data, what = extra_aux(self.aw, cc, v)
         else: data, what = None, None
         if data is None: self.refused += 1; return
         if self.unchanged(data): self.skipped += 1; return
@@ -389,8 +448,8 @@ class Bridge:
     def run(self, osc_port=None):
         if self.journal is not None:
             with self.port_lock: self.load_state()
+        self.reader = threading.Thread(target=self.remote_loop, daemon=True); self.reader.start()
         if osc_port: threading.Thread(target=self.osc_loop, args=(osc_port,), daemon=True).start()
-        threading.Thread(target=self.remote_loop, daemon=True).start()
         p = subprocess.Popen(['aseqdump', '-p', 'Midi Through'], stdout=subprocess.PIPE, text=True)
         self.log('ready')
         for line in p.stdout:

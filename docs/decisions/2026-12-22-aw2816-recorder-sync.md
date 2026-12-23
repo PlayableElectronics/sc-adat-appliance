@@ -43,7 +43,7 @@ case) and `cargo test -p rustel-midi decode`.
 
 - The AW stalls its clock while it sends a parameter reply (~80 ms for 120 bytes): no AW memory reads while the
   clock runs. Transport-only tweaks don't reread the state.
-- The AW ignores an MMC arm sent right after a locate: wait about a second after locate.
+- The AW ignores an MMC arm sent right after a locate. Measured 2026-12-23: 30 ms after its Song Position is enough.
 - The AW's song tempo must equal the score's: the clock carries the AW's tempo.
 - MTC is not used; it can be switched off.
 - Memory writes (moves on track channels, effect parameters) make the AW drop MIDI clock ticks, ~20 ms each, and a
@@ -52,7 +52,8 @@ case) and `cargo test -p rustel-midi decode`.
   no audio. Measured after: 13,342 ticks, no gap, the kick within 0.3 ms of its grid over 4:29. The bridge also
   skips a memory write of a value the AW already holds.
 - The AW ignores an MMC disarm sent right after Stop: tracks stay armed, and an armed track plays its input, not
-  the recording, so a good take looks silent. Wait 1.5 s after Stop and send the disarm twice. Arm messages set
+  the recording, so a good take looks silent. It counts once the AW has sent its
+  Song Position after Stop (0.84 s after a take, measured 2026-12-23); `awlib.Transport` waits for that. Arm messages set
   exactly the named tracks (filmed on REC TRACK SELECT; armed tracks blink while stopped); they don't toggle.
 - The recorder takes no analog input's direct out (DIR of an AD source recorded silence): route the input to a bus
   and record the bus (rick-16's 0-Coast: input 3 -> bus 8, panned hard, bus master 0 dB).

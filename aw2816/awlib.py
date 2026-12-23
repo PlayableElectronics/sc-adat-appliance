@@ -6,9 +6,10 @@ real mixer (see ../live-processor/aw2816/AUTOMATION.md). Standard library only.
 Layers:
   RawMidi      ALSA rawmidi device (e.g. /dev/snd/midiC2D0), non-blocking, SysEx framing
   AW           memory read/write, bits, key presses, function calls, snapshot/restore
-  Mixer        named controls: faders in dB, ON, pan, sends, routing, EQ, patching, effects, scenes
+  Transport    the recorder: locate, play, record, arm, punch in/out, take undo; waits for the AW's own confirmation
+  Mixer        named controls: faders in dB, ON, pan, sends, routing, EQ, patching, effects, scenes, external effects
 """
-import json, os, select, time
+import json, os, select, threading, time
 from collections import deque
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -403,7 +404,7 @@ class RawMidi:
         try:
             self.fd = os.open(self.dev, os.O_RDWR | os.O_NONBLOCK)
         except OSError as e:
-            raise AWError('cannot open %s: %s (is another program using the port?)' % (self.dev, e))
+            raise AWError('cannot open %s: %s (is another program using the port?)' % (self.dev, e)) from e
         self.rest = b''
         self.on_realtime = None              # callable(bytes): realtime and song position, passed on as read
 
@@ -436,16 +437,21 @@ class RawMidi:
 class AW:
     """Memory-level access. channel = the AW2816's MIDI Rx/Tx channel (1-16)."""
 
-    def __init__(self, port, channel=1, pace=0.02, timeout=1.0, retries=3):
+    def __init__(self, port, channel=1, pace=0.005, timeout=1.0, retries=3):
         self.port, self.ch, self.pace, self.timeout, self.retries = port, channel - 1, pace, timeout, retries
         self.events = deque(maxlen=1000)     # unsolicited messages (AW TX), oldest dropped
+        self.on_write = None                 # callable(addr, values): the bridge's copy of the memory follows writes
+        self.recalled = False                # a library/scene recall changed memory we didn't write (the bridge rereads)
 
     # --- raw messages
     def _pc_head(self, kind):
         return [0xF0, 0x43, kind | self.ch, 0x3E, 0x07]
 
+    # Measured 2026-12-23 (48 writes in a row, read back): a parameter change every 2 ms arrives whole, back to back
+    # they get lost. 5 ms leaves room (it was 20); a long message also needs its time on the wire (0.32 ms a byte).
     def send(self, msg):
-        self.port.send(msg); time.sleep(self.pace)
+        self.port.send(msg)
+        if self.pace: time.sleep(max(self.pace, len(msg) * 0.00033))
 
     def poll(self, timeout=0.0):
         """Collect unsolicited messages into self.events; returns those that arrived."""
@@ -465,7 +471,7 @@ class AW:
     def end_batch(self):
         if self._cache is None: return 0
         expect, self._cache = self._expect, None
-        now = self.snapshot()
+        now = self.after_batch = self.snapshot()
         bad = sorted(a for a, v in expect.items() if now[a] != v)
         if bad:
             raise AWError('AW2816 refused values at %s: wrote %s, reads %s' % (
@@ -507,8 +513,9 @@ class AW:
         values = [int(v) & 0xFF for v in values]
         if addr < 0 or addr + len(values) > EDIT_SIZE: raise AWError('write outside the edit buffer')
         if self._cache is not None:
-            if self._cache[addr:addr + len(values)] == values: return      # already so: nothing to send
+            same = self._cache[addr:addr + len(values)] == values
             for i, v in enumerate(values): self._cache[addr + i] = v; self._expect[addr + i] = v
+            if same: return                                                 # already so: nothing to send, still checked
             verify = False                                                  # end_batch checks it
         msg = self._pc_head(0x10) + [0x00, addr >> 7, addr & 0x7F]
         for v in values: msg += [v >> 4, v & 15]
@@ -517,6 +524,7 @@ class AW:
             got = self.read(addr, len(values))
             if got != values:
                 raise AWError('AW2816 refused the value at %d: wrote %s, reads %s' % (addr, values, got))
+        if self.on_write: self.on_write(addr, values)
 
     def get_bit(self, addr, bit):
         return bool(self.read(addr, 1)[0] >> bit & 1)
@@ -569,23 +577,52 @@ class AW:
         raise AWError('no setup memory dump (BULK TX on?)')
 
     # --- keys, function calls, program change
-    def key(self, name, hold=0.08, gap=0.25):
+    # Measured 2026-12-23: presses of 5 ms with 5 ms gaps all arrive (ON keys, layer keys, page changes). These leave
+    # room; before, a key took 330 ms. ENTER can open or close a box, so it gets longer.
+    KEY_HOLD, KEY_GAP, ENTER_GAP = 0.015, 0.03, 0.15
+
+    def _key_msg(self, name, down):
         k, b = KEYS[name.upper()]
-        self.port.send(self._pc_head(0x10) + [0x43, 0x00, k, 8 | b, 0xF7]); time.sleep(hold)
-        self.port.send(self._pc_head(0x10) + [0x43, 0x00, k, b, 0xF7]); time.sleep(gap)
+        self.port.send(self._pc_head(0x10) + [0x43, 0x00, k, (8 if down else 0) | b, 0xF7])
+
+    def key(self, name, hold=None, gap=None):
+        if name.upper() not in KEYS: raise AWError('unknown key %s' % name)
+        if gap is None: gap = self.ENTER_GAP if name.upper() == 'ENTER' else self.KEY_GAP
+        if not self.pace: hold = gap = 0                     # the simulated AW
+        self._key_msg(name, True); time.sleep(self.KEY_HOLD if hold is None else hold)
+        self._key_msg(name, False); time.sleep(gap)
+
+    def chord(self, held, name):
+        """Hold one key and press another: SET + IN stores the In point, SET + A the A point, ..."""
+        for n in (held, name):
+            if n.upper() not in KEYS: raise AWError('unknown key %s' % n)
+        self._key_msg(held, True)
+        try:
+            time.sleep(0.05 if self.pace else 0); self.key(name)
+        finally:
+            self._key_msg(held, False)
+        time.sleep(self.KEY_GAP if self.pace else 0)
 
     def function(self, fn, number, ch):
-        self.send(self._pc_head(0x10) + [0x02, fn, number, ch, 0xF7]); time.sleep(0.3)
-        self._refresh()
+        """A library or scene recall/store. A dynamics or effect recall is complete in memory within 16 ms (measured
+        2026-12-23); scenes keep the old 300 ms."""
+        self.send(self._pc_head(0x10) + [0x02, fn, number, ch, 0xF7])
+        if self.pace: time.sleep(0.03 if fn in (2, 3) else 0.3)
+        self.recalled = True
+        if fn == 2: self._refresh([(922 + 8 * (ch & ~1), 16), (917, 3)])      # a pair loads both channels
+        elif fn == 3: self._refresh([(1122 + 64 * (ch - 24), 64)])
+        else: self._refresh()
 
-    def _refresh(self):
-        """in a batch, after the AW changed its own memory (a function, a scene recall): read it again"""
+    def _refresh(self, spans=((0, EDIT_SIZE),)):
+        """in a batch, after the AW changed its own memory (a function, a scene recall): read those bytes again"""
         if self._cache is None: return
-        self._cache = self._read_real(0, EDIT_SIZE)
-        for a in [a for a, v in self._expect.items() if self._cache[a] != v]: del self._expect[a]
+        for a, n in spans:
+            self._cache[a:a + n] = self._read_real(a, n)
+            for x in range(a, a + n):
+                if x in self._expect and self._cache[x] != self._expect[x]: del self._expect[x]
 
     def program_change(self, n):
-        self.send([0xC0 | self.ch, n]); self._refresh()
+        self.send([0xC0 | self.ch, n]); self.recalled = True; self._refresh()
 
 
 # ---------------------------------------------------------------- named controls
@@ -616,19 +653,25 @@ def position_relay(send):
     return relay
 
 
-MMC_CODES = {'stop': 0x01, 'play': 0x02, 'record': 0x06, 'rec': 0x06, 'pause': 0x09}
+# 06 record strobe: from stop it records from here, while playing it punches in; 07 record exit: punches out, the song
+# plays on (both checked 2026-12-23 on an empty track, with the camera)
+MMC_CODES = {'stop': 0x01, 'play': 0x02, 'ff': 0x04, 'rew': 0x05, 'record': 0x06, 'rec': 0x06, 'punchin': 0x06,
+             'punchout': 0x07, 'pause': 0x09}
+MMC_FPS = 30
 
 
 def mmc_message(cmd, arg=None):
     """MIDI Machine Control to all devices (7F). play / stop / record (strobe: from stop it records from the
-    current position) / pause; locate SECONDS; arm TRACKS ('1-8', '1,3', '' or 'none' = disarm all).
+    current position) / punchin / punchout / ff / rew / pause; locate SECONDS; arm TRACKS ('1-8', '1,3', '' or 'none' = disarm all).
     Checked on the AW2816 2026-12-22 (camera, and a click recorded to track 1 and played back)."""
     c = str(cmd).lower()
     if c in MMC_CODES: return bytes([0xF0, 0x7F, 0x7F, 0x06, MMC_CODES[c], 0xF7])
     if c == 'locate':
         s = float(arg or 0)
         if s < 0: raise AWError('locate is 0 or more seconds')
-        hh, mm, ss, ff = int(s // 3600), int(s % 3600 // 60), int(s % 60), int(round(s % 1 * 30)) % 30
+        f = int(round(s * MMC_FPS))
+        hh, mm, ss, ff = f // MMC_FPS // 3600, f // MMC_FPS // 60 % 60, f // MMC_FPS % 60, f % MMC_FPS
+        hh |= 0x60                                           # 30 fps non-drop: other types show DIFFERENT FRAME TYPE
         return bytes([0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, hh, mm, ss, ff, 0x00, 0xF7])
     if c == 'arm':
         tracks = set()
@@ -642,7 +685,218 @@ def mmc_message(cmd, arg=None):
             i = k + 4
             r[i // 7] |= 1 << (i % 7)
         return bytes([0xF0, 0x7F, 0x7F, 0x06, 0x40, 0x05, 0x4F, 0x03] + r + [0xF7])
-    raise AWError('mmc is play, stop, record, pause, locate SECONDS or arm TRACKS')
+    raise AWError('mmc is play, stop, record, punchin, punchout, ff, rew, pause, locate SECONDS or arm TRACKS')
+
+
+class Transport:
+    """The recorder over MMC, waiting for what the AW reports instead of sleeping (all measured 2026-12-23): locate ->
+    Song Position after ~40 ms; play and record -> Start/Continue within ~10 ms; stop -> Stop within ~10 ms, then Song
+    Position after ~80 ms, or ~850 ms after recording. The AW ignores an arm message until that Song Position has come
+    (and in the first moment after a locate): that was why takes started unarmed and disarms were lost.
+    Needs MIDI CLK on at the AW. pump=False: another thread reads the port (awbridge) and calls feed()."""
+    SETTLE = 0.1             # after a locate: arm was accepted from 30 ms on
+    PUNCH_SETTLE = 0.4               # after the AUTO PUNCH key: at 0.1 s REC + PLAY was ignored, at 0.3 s it counted
+
+    def __init__(self, aw, pump=True):
+        self.aw, self.pump = aw, pump
+        self.running = None              # None = not known yet
+        self.starts = self.stops = self.positions = self.ticks = 0
+        self.spp = None                  # sixteenths
+        self.started_at = 0.0            # monotonic time of the last Start/Continue
+        self.lock = threading.RLock()    # one transport command at a time
+        self.cancel = False              # set by another thread: the running command stops the AW and gives up
+        if pump:
+            before = aw.port.on_realtime
+            def rt(m):
+                self.feed(m)
+                if before: before(m)
+            aw.port.on_realtime = rt
+
+    def feed(self, m):
+        b = m[0]
+        if b == 0xF8:
+            self.ticks += 1; self.running = True
+        elif b == 0xF2: self.spp = m[1] | m[2] << 7; self.positions += 1
+        elif b in (0xFA, 0xFB):
+            self.started_at = time.monotonic(); self.ticks = 0; self.running = True; self.starts += 1
+        elif b == 0xFC: self.running = False; self.stops += 1
+
+    def _wait(self, done, timeout):
+        end = time.monotonic() + timeout
+        while not done():
+            if self.cancel: self.cancel = False; raise AWError('cancelled by a stop')
+            left = end - time.monotonic()
+            if left <= 0: return False
+            if self.pump: self.aw.poll(min(left, 0.01))
+            else: time.sleep(min(left, 0.002))
+        return True
+
+    def sleep(self, secs):
+        """Wait while still reading the port, so the clock is followed."""
+        self._wait(lambda: False, secs)
+
+    def sleep_until(self, t):
+        self._wait(lambda: False, max(0.0, t - time.monotonic()))
+
+    def _send(self, cmd, arg=None):
+        self.aw.port.send(mmc_message(cmd, arg))
+
+    def is_running(self):
+        """True while the clock ticks (listens for a moment when nothing is known)."""
+        n = self.ticks
+        if self._wait(lambda: self.ticks > n, 0.12): return True      # 24 ticks a beat: < 0.09 s at 30 BPM and up
+        self.running = False
+        return False
+
+    def stop(self):
+        if not self.lock.acquire(blocking=False):                     # a punch is running in another thread
+            self.cancel = True; self.lock.acquire()
+        self.lock.release()
+        with self.lock:
+            self.cancel = False
+            was = self.is_running()
+            stops, pos = self.stops, self.positions
+            self._send('stop')
+            if was:
+                if not self._wait(lambda: self.stops > stops, 1.0):
+                    raise AWError('the AW did not stop (MMC SLAVE and MIDI CLK on? on the Song List page it ignores MMC)')
+                self._wait(lambda: self.positions > pos, 3.0)         # ~0.85 s after recording: it is writing the take
+                self.sleep(0.05)
+            return 'stopped'
+
+    def locate(self, secs):
+        """Go to a time in seconds (1/30 s steps); returns the time actually set."""
+        msg = mmc_message('locate', secs)
+        with self.lock:
+            if self.is_running(): self.stop()
+            pos = self.positions
+            self.aw.port.send(msg)
+            if not self._wait(lambda: self.positions > pos, 1.5):
+                raise AWError('the AW did not locate (AUTO PUNCH lit? on the Song List page? MMC SLAVE and MIDI CLK on?)')
+            self.sleep(self.SETTLE)
+            return round(float(secs or 0) * MMC_FPS) / MMC_FPS
+
+    def arm(self, tracks):
+        """Arm exactly these tracks ('1-8', '9,12', 'none'). The AW doesn't confirm it: METER shows READY."""
+        with self.lock:
+            self._send('arm', tracks); self.sleep(0.05)
+            return str(tracks)
+
+    def _go(self, cmd):
+        with self.lock:
+            if self.is_running():
+                if cmd == 'play': return 'already playing'
+                raise AWError('the AW is already running: stop first, or punch in')
+            for _ in range(3):
+                n = self.starts
+                self._send(cmd)
+                if self._wait(lambda: self.starts > n, 1.5): return 'recording' if cmd == 'record' else 'playing'
+                self.sleep(0.2)
+            raise AWError('the AW did not start (%s, 3 tries): %s' % (cmd, 'no track armed?' if cmd == 'record' else 'MMC SLAVE and MIDI CLK on?'))
+
+    def play(self): return self._go('play')
+    def record(self): return self._go('record')
+
+    def punch_in(self):
+        """Record from here on the armed tracks while the song plays."""
+        with self.lock:
+            if not self.is_running(): raise AWError('punch in needs a playing song (record starts one from stop)')
+            self._send('punchin'); return 'punched in'
+
+    def punch_out(self):
+        """Back to playback; the song goes on."""
+        with self.lock:
+            self._send('punchout'); return 'punched out'
+
+    def _take(self, tracks):
+        if not str(tracks or '').strip() or str(tracks).lower() == 'none': raise AWError('punch: name the tracks to record')
+        mmc_message('arm', tracks)                                   # refuses bad track numbers before anything moves
+
+    def punch(self, start, end, tracks, pre=2.0, post=1.0, play=False):
+        """Record tracks from start to end (seconds) inside a running song: plays from `pre` s before, punches in and
+        out over MMC, stops `post` s after and disarms. play=True: only plays it (a rehearsal). Accuracy is that of MIDI
+        and this program (see the README); auto_punch lets the AW place the edges."""
+        self._take(tracks); start, end = float(start), float(end)
+        if not 0 <= start < end: raise AWError('punch: start before end, in seconds')
+        with self.lock:
+            at = self.locate(max(0.0, start - float(pre)))
+            try:
+                if not play: self.arm(tracks)
+                if start - at < 0.05 and not play: self.record()
+                else:
+                    self.play(); t0 = self.started_at
+                    self.sleep_until(t0 + start - at)
+                    if not play: self._send('punchin')
+                t0 = self.started_at
+                self.sleep_until(t0 + end - at)
+                if not play: self._send('punchout')
+                self.sleep(float(post))
+            finally:
+                self.stop(); self.arm('none')
+            return {'from': start, 'to': end, 'tracks': str(tracks), 'recorded': not play}
+
+    def auto_punch(self, start, end, tracks, rehearse=False):
+        """The AW's own auto punch (manual p.64): stores the In and Out points (SET + IN / OUT), switches AUTO PUNCH on, and
+        records between them, with the pre- and post-roll set on the AW (factory
+        5 s; 0 in the scratch song on 2026-12-23). rehearse=True: the same without
+        recording. Overwrites the song's In/Out points."""
+        self._take(tracks); start, end = float(start), float(end)
+        if not 0 <= start or end - start < 0.1: raise AWError('auto punch: the points must be 0.1 s or more apart')
+        with self.lock:
+            self.locate(start); self.aw.chord('SET', 'IN'); self.sleep(0.05)
+            self.locate(end); self.aw.chord('SET', 'OUT'); self.sleep(0.05)
+            self.arm(tracks)
+            pos = self.positions
+            self.aw.key('PUNCH')                                     # it jumps to the pre-roll point: that is the proof
+            if not self._wait(lambda: self.positions > pos, 1.5):
+                self.aw.key('PUNCH'); self.arm('none')
+                raise AWError('AUTO PUNCH did not switch on (was it on already? look at its light)')
+            self.sleep(self.PUNCH_SETTLE)
+            try:
+                stops = self.stops
+                if rehearse: self.play()
+                else:                                                # MMC record is ignored while AUTO PUNCH is on
+                    n = self.starts
+                    for _ in range(3):
+                        self.aw.chord('REC', 'PLAY')
+                        if self._wait(lambda: self.starts > n, 1.0): break
+                    else: raise AWError('auto punch did not start (REC + PLAY)')
+                if not self._wait(lambda: self.stops > stops, end - start + 70): raise AWError('auto punch did not end')
+                pos = self.positions
+                self._wait(lambda: self.positions > pos, 3.0); self.sleep(self.SETTLE)
+            finally:
+                if self.is_running(): self.stop()
+                self._punch_off(start); self.arm('none')
+            return {'from': start, 'to': end, 'tracks': str(tracks), 'recorded': not rehearse}
+
+    def _punch_off(self, secs):
+        """AUTO PUNCH off, proven: while it is on the AW refuses to locate. Right after a take it ignores the key
+        (still writing, 2026-12-23), so press until a locate goes through."""
+        for _ in range(8):
+            for _ in range(2):                               # twice: a late position of the take's end is no proof
+                pos = self.positions
+                self._send('locate', secs)
+                if not self._wait(lambda: self.positions > pos, 0.3): break
+                self.sleep(self.SETTLE)
+            else: return
+            self.aw.key('PUNCH'); self.sleep(0.2)
+        raise AWError('AUTO PUNCH is still on: press its key on the AW')
+
+    def undo_take(self):
+        """UNDO of the recorder: the last recording or track edit, whatever it was: call it only when a take was
+        really made, or an older one goes. (The bridge's `undo` is for panel moves.)"""
+        with self.lock:
+            if self.is_running(): raise AWError('stop first: UNDO works on a stopped recorder')
+            self.aw.key('UNDO'); self.sleep(0.5); return 'undone (UNDO pressed)'
+
+    def redo_take(self):
+        with self.lock:
+            if self.is_running(): raise AWError('stop first: REDO works on a stopped recorder')
+            self.aw.key('REDO'); self.sleep(0.5); return 'redone (REDO pressed)'
+
+    def mark(self):
+        """A marker at the current position (up to 99; playing or stopped)."""
+        self.aw.key('MARK'); return 'marker set'
 
 
 class Mixer:
@@ -891,9 +1145,51 @@ class Mixer:
 
     def mmc(self, cmd, arg=None):
         """The recorder's transport over MMC (see mmc_message). The AW answers nothing; check by ear or camera."""
-        self.aw.send(mmc_message(cmd, arg))
-        time.sleep(0.1)                          # the AW drops an MMC message sent right after another
+        self.aw.send(mmc_message(cmd, arg))      # raw; Transport waits for the AW to confirm
+        if self.aw.pace: time.sleep(0.05)        # locate + play 50 ms apart both arrive (measured 2026-12-23)
         return str(cmd).lower()
+
+    # external effects: an AUX to an OMNI OUT jack, the box, and back on an input strip
+    def ext_fx(self, aux, omni=None, returns=(), level=0, master=0, pan=None):
+        """AUX 1-4 (5 and 6 feed the internal effects) as the send to an outboard effect: AUX master to `master` dB, OMNI
+        OUT `omni` = that AUX, and each return jack n (input strip n takes analog jack n) flat onto the stereo bus at
+        `level` dB, with its own send to this AUX off (a loop otherwise). Two returns are panned L16/R16.
+        Returns what it replaced, for ext_fx_off."""
+        aux, returns = int(aux), [int(n) for n in ([returns] if isinstance(returns, (int, str)) else returns)]
+        omni = int(omni if omni is not None else aux)
+        if not 1 <= aux <= 4: raise AWError('external effects use AUX 1-4 (AUX 5 and 6 feed the internal effects)')
+        if not 1 <= omni <= 4: raise AWError('OMNI OUT is 1-4')
+        if len(returns) > 2 or any(not 1 <= n <= 8 for n in returns) or len(set(returns)) != len(returns):
+            raise AWError('returns: one or two input jacks, 1-8')
+        pans = [int(pan)] * len(returns) if pan is not None else [-16, 16] if len(returns) == 2 else [0]
+        before = {'aux': aux, 'omni': omni, 'omni_src': self.omni_out(omni), 'master': self.fader('aux%d' % aux)['raw'], 'inputs': {}}
+        for n in returns:
+            c = 'in%d' % n
+            before['inputs'][str(n)] = {'src': self.input_source(n), 'raw': self.fader(c)['raw'], 'pan': self.pan(c), 'on': self.on(c),
+                                        'send_on': self.send(c, aux)['on'], 'st': self.route(c, 'st'), 'eq': self.eq_on(c),
+                                        'dyn': self.dyn_on(c)}
+            self.fader(c, raw=0)                                      # quiet while it is repatched
+        self.fader('aux%d' % aux, raw=0)
+        self.omni_out(omni, 'AUX%d' % aux)
+        for n, p in zip(returns, pans):
+            c = 'in%d' % n
+            self.send(c, aux, on=False)
+            self.input_source(n, 'AD%d' % n); self.pan(c, p); self.eq_on(c, False); self.dyn_on(c, False)
+            self.route(c, 'st', True); self.on(c, True); self.fader(c, db=level)
+        self.fader('aux%d' % aux, db=master)
+        return before
+
+    def ext_fx_off(self, before):
+        """Put back what ext_fx replaced."""
+        aux = int(before['aux'])
+        for n in before['inputs']: self.fader('in' + n, raw=0)
+        self.omni_out(before['omni'], before['omni_src'])
+        for n, d in before['inputs'].items():
+            c = 'in' + n
+            self.input_source(int(n), d['src']); self.pan(c, d['pan']); self.on(c, d['on']); self.route(c, 'st', d['st'])
+            self.eq_on(c, d['eq']); self.dyn_on(c, d['dyn']); self.send(c, aux, on=d['send_on']); self.fader(c, raw=d['raw'])
+        self.fader('aux%d' % aux, raw=before['master'])
+        return before
 
     def effect_input(self, fx, src=None): return self._code(1344 + int(fx) - 1, src)
 

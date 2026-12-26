@@ -18,7 +18,7 @@ for physical things (cables, power, the camera's aim) and for musical calls: the
 - **ECHO stays OFF** on the MIDI page, or the bridge loops its own messages.
 - **No feedback routes**: the appliance sends ADAT 1-2 to the AW; an AW path back to RME input 1 hit 0 dBFS once.
   Never change slot outs or input sources casually.
-- **One program holds the MIDI port** (`/dev/snd/midiC2D0`, MidiLink, `hw:2,0,0`). When `awbridge.py` runs (any
+- **One program holds the MIDI port** (MidiLink; `/dev/snd/midiC1D0` or `midiC2D0`, it changes: check `amidi -l`, set `AW_MIDI`). When `awbridge.py` runs (any
   score run), go through it (`awtweak.py`, OSC 57140) or wait; `AWError: cannot open ... busy` means it is running.
 - **Test on the AW test song**, the user's scratch song. Restore `~/.local/state/aw2816/test-song-baseline.json`
   only when the user is done (it re-pairs tracks).
@@ -101,6 +101,8 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
   right after Stop is ignored (`stop` waits until it counts), and an armed track plays its input, so a good take looks silent.
 - An MMC disarm also clears the METER page's INPUT buttons (INDI monitor). Press them again (`/aw/key`) if a
   track must be heard unarmed. The AW ignores MMC's track-input-monitor field.
+- `record` was refused (3 tries, "no track armed?") when the arm came 1 s after disarm + locate; with 2.5 s it started first try.
+- While tracks are armed the METER page can show M (mute) on them; the takes were complete.
 - Record from stop: locate, arm, `record`. Punch in while playing: `aw_punch` (auto = exact edges; mmc = up to ~25 ms early). A-B REPEAT does not loop under MMC play.
 - **The AW sends Song Position only on locate and on stop, never together with Continue.** A follower started after
   the locate never learns where it is: a random offset every start, sometimes silence. The bridge fixes it
@@ -148,6 +150,18 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
   setups pull it down), and AUTOMIX recalls the scene on every play. Recall, set the new fader, store, save.
 - A scene recall also resets the slot outs. To capture other sources over ADAT during a play, DISABLE AUTOMIX first,
   or the 0:00 recall puts the scene's routing back and the capture records the wrong channels.
+
+## Mixing through an analog desk (fathom, 2026-12-26)
+
+- Tracks -> `route(monN, busM)` -> slots BUSn -> lab JACK -> desk -> AW inputs 1/2 -> tracks 9/10. Take the tracks and the
+  returns off `st`, so the phones hear only the desk's return. `~/audio-study/live/lab/fathom-mix.sh setup|rec` is the model.
+- Bus COMP (the glue) on mon9/10 only, off on in1/2 while recording: else it is applied twice. Say so, it sounds looser.
+- **Never put the desk's return on a slot that feeds the desk** (howl at 0 dBFS): disconnect that JACK pair first.
+- Playing the finished mix: AUTOMIX disabled, in1/2 off, JACK to the desk disconnected, mon9/10 at 0 dB. Keep it as its own scene.
+- New takes of single parts go on virtual tracks (TRACK, F2; cursor + ENTER, check by photo), so nothing is lost.
+- A setup write right after a start with AUTOMIX enabled is refused or undone by its scene recall: write while stopped.
+- Parts printed to tape drift: a reverb or double of the same part made in the computer beats against them. Make the
+  reverb from the tape return.
 
 ## AUTOMIX (manual ch. 9, printed pp.133-144)
 

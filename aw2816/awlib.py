@@ -959,16 +959,17 @@ class Mixer:
                 'post': not self.aw.get_bit(272 + i, int(aux) - 1)}
 
     def route(self, name, dest, state=None):
-        """Input or effect return to BUS 1-8 ('bus3'); inputs also to stereo ('st'). The panel switches a bus PAIR
+        """Input, track (monitor) channel or effect return to BUS 1-8 ('bus3') or stereo ('st'). The panel switches a bus PAIR
         ('3 4' sets bus3 and bus4); the channel's pan then places it between them. Return bytes 348/349 were mapped
-        with the panel log (2026-12-22)."""
+        with the panel log (2026-12-22), track bytes 332-347 on the PAN page by camera (2026-12-25);
+        to stereo: tracks 9-16 = 352, 1-8 = 353, returns = 355 bits 4-5, by measuring the stereo bus (2026-12-26)."""
         kind, k, _ = channel(name)
-        if kind not in ('in', 'rtn'): raise AWError('routing is mapped for in1-8 and rtn1-2')
+        if kind not in ('in', 'mon', 'rtn'): raise AWError('routing is mapped for in1-8, mon1-16 and rtn1-2')
         d = str(dest).lower()
-        if d == 'st' and kind == 'in': addr, bit = 351, k - 1
+        if d == 'st': addr, bit = {'in': (351, k - 1), 'mon': (353, k - 1) if k <= 8 else (352, k - 9), 'rtn': (355, 3 + k)}[kind]
         elif d.startswith('bus') and d[3:].isdigit() and 1 <= int(d[3:]) <= 8:
-            addr, bit = (324 if kind == 'in' else 348) + k - 1, int(d[3:]) - 1
-        else: raise AWError('destination is bus1-8' + (' or st' if kind == 'in' else ' (return to stereo is not mapped)'))
+            addr, bit = {'in': 324, 'mon': 332, 'rtn': 348}[kind] + k - 1, int(d[3:]) - 1
+        else: raise AWError('destination is bus1-8 or st')
         if state is not None: self.aw.set_bit(addr, bit, state)
         return self.aw.get_bit(addr, bit)
 

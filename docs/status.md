@@ -79,6 +79,7 @@ The near-term items are:
 
 | Date | Work |
 |---|---|
+| 2026-12-26 | AW2816 `route()` also takes tracks to buses (332-347) and stereo (352/353) and effect returns to stereo (355); used for a full mix through an analog desk (tracks -> buses -> ADAT -> desk -> tracks 9/10) with automix and tape-printed pads. Procedure in the `aw2816` skill |
 | 2026-12-23 | AW2816 connection: measured waits instead of fixed ones (locate + arm + record 0.5 s), confirmed transport, punch in (auto and MMC), take undo/redo, external effects on AUX 1-4, an MCP server (`./lab aw mcp`), and a camera view that always shows the blinking cursor. Not yet tried: a real effect box, and a full score pass with the shorter waits |
 | 2026-12-23 | tides mixed on the AW: EQ, dynamics, automix with sends (scene 11, four checked passes); `aw_save_song` presses ENTER only on the Song List page |
 | 2026-12-21 | AW2816 measured address map (camera + MIDI); control library, `./lab aw` CLI and OSC bridge |

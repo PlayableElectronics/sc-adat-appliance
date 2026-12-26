@@ -250,10 +250,11 @@ setup can give an input `eq` and `dyn`:
 
 ### Effect returns to buses, tape prints
 
-`route()` and `/aw/route` take the effect returns as well as inputs: `rtn1`/`rtn2` to `bus1`-`bus8` (bytes 348/349,
+`route()` and `/aw/route` also take tracks (`mon1`-`mon16`, bytes 332-347) and effect returns: `rtn1`/`rtn2` to `bus1`-`bus8` (bytes 348/349,
 bit = bus; mapped with the panel log and checked on the PAN/ROUTING INPUT 1-8 page by camera, 2026-12-22). The
 panel's pair button ("3 4") sets both bits, and the channel's pan places the signal between the two buses; RTN pans
-are L16/R16, so a return routed to a bus pair arrives as stereo. Return-to-stereo is not mapped.
+are L16/R16, so a return routed to a bus pair arrives as stereo. To stereo
+(`st`): tracks 9-16 = 352, 1-8 = 353, returns = 355 bits 4-5 (measured on the stereo bus, 2026-12-26).
 
 The prelude's `awSetup({ tape: {...}, tapeLevel })` prints a score to a 4-track cassette deck from OMNI OUT 1-4: each
 part (or `fx1`/`fx2`) goes to a bus or a stereo pair, the buses go to OMNI OUT 1-4 and to ADAT slots 3-6. Strip pan

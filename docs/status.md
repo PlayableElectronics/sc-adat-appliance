@@ -79,6 +79,7 @@ The near-term items are:
 
 | Date | Work |
 |---|---|
+| 2026-12-29 | Rustel patch 0008: Studio reads `RUSTEL_ORBIT_OUTPUTS` like `rustel play`, so a score keeps its ADAT channels in Studio. Used by audio-study's `live/lab/play --studio` and `screen.sh` (Studio on a 400x1280 touch screen, started with `lab`). Installed on `lab`; service start tested from JACK stopped, not yet with a reboot |
 | 2026-12-28 | `./lab ready`: one look at the whole studio before playing (`studio/ready.py`). Starts JACK (512 frames), sets up the Typhon's USB, checks AW MIDI and ADAT, feedback wiring, other gear and disk, ends with READY or what is missing. Tested on `lab`, JACK stopped and the AW port in use included; not yet with the AW off or after a cold start. The AW's MIDI port is now found by card name |
 | 2026-12-28 | `./lab ready` no longer calls synths on the AW's analog inputs 3-8 feedback when they are wired to the Roland; the Roland's own return (analog 1/2) and unknown sources still fail. Seen on the real setup with the Typhon and Analog Keys; tests in `studio/test_ready.py`. |
 | 2026-12-26 | AW2816 `route()` also takes tracks to buses (332-347) and stereo (352/353) and effect returns to stereo (355); used for a full mix through an analog desk (tracks -> buses -> ADAT -> desk -> tracks 9/10) with automix and tape-printed pads. Procedure in the `aw2816` skill |

@@ -1,0 +1,31 @@
+--- a/crates/studio/src/engine.rs
++++ b/crates/studio/src/engine.rs
+@@ -1950,7 +1950,7 @@
+             pending_live_controls: Vec::new(),
+             orbit_last_heard: [None; rustel_audio::scalar::MAX_ORBITS],
+             orbit_peak: [0.0; rustel_audio::scalar::MAX_ORBITS],
+-            orbit_routing: [0; rustel_audio::scalar::MAX_ORBITS],
++            orbit_routing: orbit_routing_from_env(),
+             clock_out: None,
+             clock_in: None,
+             clock_followed_at: Instant::now(),
+@@ -4128,3 +4128,19 @@
+         panic!("the install ring never filled");
+     }
+ }
++
++/// `RUSTEL_ORBIT_OUTPUTS=1:1,2:2`, as `rustel play` reads it: orbit 1 starts
++/// on the second stereo pair and orbit 2 on the third.
++fn orbit_routing_from_env() -> [u8; rustel_audio::scalar::MAX_ORBITS] {
++    let mut routing = [0; rustel_audio::scalar::MAX_ORBITS];
++    if let Ok(spec) = std::env::var("RUSTEL_ORBIT_OUTPUTS") {
++        for (orbit, pair) in spec.split(',').filter_map(|entry| entry.trim().split_once(':')) {
++            if let (Ok(orbit), Ok(pair)) = (orbit.parse::<usize>(), pair.parse::<u8>())
++                && let Some(slot) = routing.get_mut(orbit)
++            {
++                *slot = pair;
++            }
++        }
++    }
++    routing
++}

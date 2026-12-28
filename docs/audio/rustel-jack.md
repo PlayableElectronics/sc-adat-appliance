@@ -1,13 +1,15 @@
 # Rustel native JACK backend on `lab`
 
-This repository carries two patches for upstream Rustel v0.1.12, applied in
-order:
+This repository carries patches for upstream Rustel v0.1.12, applied in
+order. The first two:
 
 - `patches/rustel/0001-native-jack-backend.patch` adds an opt-in native
   `rust-jack` client backend. It does not change CPAL or make Rustel open the
   RME directly. JACK remains the owner of the ALSA device.
 - `patches/rustel/0002-csound-keep-plugins-loaded.patch` fixes a segfault when
   a Csound engine is destroyed. See [Csound status](#csound-status).
+
+Later patches are described in [status](../status.md); 0008 makes Studio read `RUSTEL_ORBIT_OUTPUTS`.
 
 ## Installed result
 

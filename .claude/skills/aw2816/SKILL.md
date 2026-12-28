@@ -18,7 +18,7 @@ for physical things (cables, power, the camera's aim) and for musical calls: the
 - **ECHO stays OFF** on the MIDI page, or the bridge loops its own messages.
 - **No feedback routes**: the appliance sends ADAT 1-2 to the AW; an AW path back to RME input 1 hit 0 dBFS once.
   Never change slot outs or input sources casually.
-- **One program holds the MIDI port** (MidiLink; `/dev/snd/midiC1D0` or `midiC2D0`, it changes: check `amidi -l`, set `AW_MIDI`). When `awbridge.py` runs (any
+- **One program holds the MIDI port** (the MidiLink, found by card name: leave `AW_MIDI` unset). When `awbridge.py` runs (any
   score run), go through it (`awtweak.py`, OSC 57140) or wait; `AWError: cannot open ... busy` means it is running.
 - **Test on the AW test song**, the user's scratch song. Restore `~/.local/state/aw2816/test-song-baseline.json`
   only when the user is done (it re-pairs tracks).
@@ -30,6 +30,12 @@ for physical things (cables, power, the camera's aim) and for musical calls: the
   MIDI or sync experiment. A crash loses everything since the last save: an MTC test froze the AW and the power
   cycle lost a whole unsaved song (16 + 8 tracks, automix, scene, tempo map).
 - **No MTC slave.** The AW chasing time code made from Rustel's clock froze it (4th start). MTC stays MASTER.
+
+## Before a session
+
+`./lab ready` (add `typhon`, `nerdseq`, `roland` for gear the session needs): starts JACK if it is down, sets up the Typhon's USB,
+checks AW MIDI and ADAT, feedback wiring and disk, and ends with READY or what is missing. `--check` only looks. Fix what it names before
+anything else. Run it again after rewiring.
 
 ## Use the MCP tools first
 

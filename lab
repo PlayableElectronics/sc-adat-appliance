@@ -23,6 +23,7 @@ Commands:
                                   Stereo group mixer
   mixer-quad <start|status|test|stop>
                                   Fixed four-output quad mixer
+  ready [--check] [GEAR...]       Start JACK, set up USB gear, check the studio (./lab ready --help)
   aw <command|osc|test>           Yamaha AW2816 control over MIDI (./lab aw --help)
   rec <start|stop|status|test>    Long recording sessions on the host JACK (./lab rec --help)
   control generate norns [--check]
@@ -92,6 +93,7 @@ EOF
 dev_cmd() { [[ "${1:-}" == --help || $# -eq 0 ]] && { echo 'Usage: ./lab dev {build|start|stop|status|logs|shell|test|tone-test|tone-scan|tone-stop}'; return 0; }; exec "$ROOT/scripts/sc-dev" "$@"; }
 mixer_cmd() { [[ "${1:-}" == --help || $# -eq 0 ]] && { echo 'Usage: ./lab mixer {build|start|status|clock|meters|inputs|tone|test|stop}'; return 0; }; exec "$ROOT/scripts/mixer" "$@"; }
 aw_cmd() { exec "$ROOT/scripts/aw2816" "$@"; }
+ready_cmd() { exec "$ROOT/scripts/ready" "$@"; }
 rec_cmd() { exec "$ROOT/scripts/rec" "$@"; }
 mixer_quad_cmd() { [[ "${1:-}" == --help || $# -eq 0 ]] && { echo 'Usage: ./lab mixer-quad {start|status|test|stop}'; return 0; }; exec "$ROOT/scripts/mixer-quad" "$@"; }
 control_cmd() { [[ "${1:-}" == --help || $# -eq 0 ]] && { echo 'Usage: ./lab control generate norns [--check]'; return 0; }; [[ "$1" == generate ]] || die_usage "unknown control action: $1"; shift; exec "$ROOT/scripts/control-generate" "$@"; }
@@ -179,6 +181,7 @@ main() {
     mixer) shift; mixer_cmd "$@" ;;
     mixer-quad) shift; mixer_quad_cmd "$@" ;;
     aw) shift; aw_cmd "$@" ;;
+    ready) shift; ready_cmd "$@" ;;
     rec) shift; rec_cmd "$@" ;;
     control) shift; control_cmd "$@" ;;
     payload) shift; payload_cmd "$@" ;;

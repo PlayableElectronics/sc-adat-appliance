@@ -84,12 +84,14 @@ def connections(text):
     return out
 
 
-def feedback(wires, slots):
-    """What could howl: an ADAT feed from the AW that goes back into the AW, or its live inputs sent to the Roland, whose monitor returns to them."""
+def feedback(wires, slots, inputs=None):
+    """What could howl: an ADAT feed from the AW that goes back into the AW, or its live inputs sent to the Roland, whose monitor returns to them
+    (analog 1 and 2). An input known to be another analog jack is a synth: no loop."""
     bad = []
     for c, p in sorted(wires):
         src = slots[c - 1] if slots and c <= 8 else ''
         if c <= 8 and p <= 8: bad.append('AW output %d goes back into the AW (undo: jack_disconnect system:capture_%d system:playback_%d)' % (c, c, p))
+        elif re.fullmatch(r'DIR[1-8]', src) and re.fullmatch(r'AD[3-8]', inputs[int(src[3]) - 1] if inputs else ''): continue
         elif c <= 8 and 9 <= p <= 16 and re.match(r'DIR|ST', src): bad.append('AW slot out %d carries %s to the Roland, which comes back into the AW (undo: jack_disconnect system:capture_%d system:playback_%d)' % (c, src, c, p))
     return bad
 
@@ -112,9 +114,9 @@ def check(s, need=(), change=True):
         e = s.start_jack(); up = not e; add('fixed' if up else 'FAIL', 'JACK', 'started, %s frames' % PERIOD if up else 'did not start: ' + e)
         if up: rme = s.read(RME)
     # the AW
-    slots, link = None, adat(1)
+    slots, inputs, link = None, None, adat(1)
     try:
-        a = s.aw(); slots = a.get('slots'); add('ok', 'AW MIDI', 'playing (not disturbed)' if a.get('playing') else 'answers')
+        a = s.aw(); slots, inputs = a.get('slots'), a.get('inputs'); add('ok', 'AW MIDI', 'playing (not disturbed)' if a.get('playing') else 'answers')
         alive = True
     except awlib.AWError as e:
         alive = False; c = getattr(e.__cause__, 'errno', None)
@@ -124,7 +126,7 @@ def check(s, need=(), change=True):
         else: add('FAIL', 'AW MIDI', 'no answer: check the MIDI cables' if link else 'no answer: is the AW on?')
     if rme: add('ok' if link else 'FAIL', 'AW audio', 'ADAT in step' if link else 'no ADAT signal from the AW: check the optical cable' if alive else 'no ADAT signal from the AW')
     if up:
-        wires = connections(s.run('jack_lsp', '-c')[1]); bad = feedback(wires, slots)
+        wires = connections(s.run('jack_lsp', '-c')[1]); bad = feedback(wires, slots, inputs)
         for b in bad: add('FAIL', 'FEEDBACK', b)
         if not bad:
             if any(c <= 8 and 9 <= p <= 16 for c, p in wires) and slots is None: add('note', 'Feedback', 'the AW feeds the Roland, and its slot outs could not be read: check they carry no DIR or ST')

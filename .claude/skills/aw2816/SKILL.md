@@ -123,6 +123,13 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 - Memory writes make the AW drop clock ticks (~20 ms each): recording passes run no moves (static setup), all moves
   go in the mix pass. No memory reads while the clock runs (replies stall it ~80 ms).
 
+## Synths, the Roland's return and the Octatrack (since 2026-12-28)
+
+`~/audio-study/live/lab/play SCORE` sets this in the edit buffer (a scene recall undoes it) and saves the AW's settings first:
+in1/in2 = the Roland's return, off ST, to slots 1/2 only (nothing on lab may play them back); in3/4 Typhon, in5/6 Analog Keys, as DIR 3-6;
+AUX 3/4 -> OMNI OUT 1/2 (also the tape outs) -> Octatrack -> in7/8 -> buses 7/8 -> slots 7/8. in7/8 never send to an AUX.
+Effect returns also feed buses 7/8, so old AUX 5/6 sends are heard there. `./lab ready` knows that DIR of analog 3-8 is a synth, not a loop.
+
 ## Recorder workflow (multitrack pieces)
 
 `~/audio-study/live/lab/rick-16.sh` / `tides-16.sh PASS` are the models:

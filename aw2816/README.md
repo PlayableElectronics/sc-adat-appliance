@@ -24,7 +24,7 @@ writes to the mixer.
 
 - MIDI cable both ways, set on the MIDI screen: Rx/Tx channel 1, PARAMETER CHANGE RX and TX on, BULK on, ECHO off.
   Program Change RX is needed for program-change scene recall; function calls don't need it.
-- The device is `/dev/snd/midiC2D0` (Midiplus MidiLink Mini). Override with `AW_MIDI` or `--dev`.
+- The device is the Midiplus MidiLink Mini, found by its card name (`awlib.find_port`: the number changes when USB gear is replugged). Override with `AW_MIDI` or `--dev`.
 - Only one program can hold the MIDI port at a time. While a score's `awbridge.py` runs, the recorder commands, `extfx`,
   `overview` and `do` go through it; the older `awctl` commands need the port, so use `do` for those.
 

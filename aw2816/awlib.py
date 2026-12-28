@@ -4,7 +4,7 @@ Everything here comes from ../live-processor/aw2816/address-map.json, which was 
 real mixer (see ../live-processor/aw2816/AUTOMATION.md). Standard library only.
 
 Layers:
-  RawMidi      ALSA rawmidi device (e.g. /dev/snd/midiC2D0), non-blocking, SysEx framing
+  RawMidi      ALSA rawmidi device ($AW_MIDI, or the MidiLink found by name), non-blocking, SysEx framing
   AW           memory read/write, bits, key presses, function calls, snapshot/restore
   Transport    the recorder: locate, play, record, arm, punch in/out, take undo; waits for the AW's own confirmation
   Mixer        named controls: faders in dB, ON, pan, sends, routing, EQ, patching, effects, scenes, external effects
@@ -396,11 +396,18 @@ ON_BITS.update({(264, b): 'mon%d' % (b + 9) for b in range(8)})
 ON_BITS.update({(267, 4): 'rtn1', (267, 5): 'rtn2', (267, 6): 'st'})
 
 
+def find_port():
+    """$AW_MIDI, or the MidiLink's port by its card name: its number changes when USB gear is replugged."""
+    if os.environ.get('AW_MIDI'): return os.environ['AW_MIDI']
+    card = os.path.realpath('/proc/asound/Mini')
+    return '/dev/snd/midiC%sD0' % (card[len('/proc/asound/card'):] if card.startswith('/proc/asound/card') else 2)
+
+
 class RawMidi:
     """ALSA rawmidi device opened read/write, non-blocking."""
 
     def __init__(self, dev=None):
-        self.dev = dev or os.environ.get('AW_MIDI', '/dev/snd/midiC2D0')
+        self.dev = dev or find_port()
         try:
             self.fd = os.open(self.dev, os.O_RDWR | os.O_NONBLOCK)
         except OSError as e:

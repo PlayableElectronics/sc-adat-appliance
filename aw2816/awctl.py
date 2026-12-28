@@ -19,7 +19,7 @@ Recorder (also while a score's bridge runs; each waits until the AW has done it)
 External effects, screen, anything else:
   awctl.py extfx 3 --returns 7,8 [--omni 3] [--level 0]
   awctl.py screen [NAME]          awctl.py overview           awctl.py do '["/aw/recin", 9, "BUS8"]' ...
-Device: --dev or $AW_MIDI (default /dev/snd/midiC2D0); MIDI channel: --channel (default 1).
+Device: --dev or $AW_MIDI (default: the MidiLink, found by name); MIDI channel: --channel (default 1).
 """
 import argparse, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

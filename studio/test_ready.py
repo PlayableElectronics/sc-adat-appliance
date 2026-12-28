@@ -52,6 +52,10 @@ class Ready(unittest.TestCase):
         for src in ('DIR1', 'STL'): self.assertEqual(self.look(wires=w, aw_says={'slots': [src] + ['RDR2'] * 7})[1], 'NOT READY: FEEDBACK')
         self.assertEqual(self.look(wires=w, aw_says={'playing': True})[0]['Feedback'][0], 'note')
         self.assertEqual(self.look(wires='system:capture_3\n   system:playback_5\n')[1], 'NOT READY: FEEDBACK')
+    def test_synth_feeds(self):                                                                       # analog 3-8 are synths, 1 and 2 the Roland's return
+        w = 'system:capture_3\n   system:playback_13\n'; look = lambda slot, src: self.look(wires=w, aw_says={'slots': ['RDR1', 'RDR2', slot] + ['RDR4'] * 5, 'inputs': ['AD1', 'AD2', src] + ['SLOT4'] * 5})[1]
+        self.assertEqual(look('DIR3', 'AD3'), 'READY')
+        for slot, src in (('DIR3', 'AD1'), ('DIR3', 'SLOT3'), ('DIR1', 'AD3'), ('STL', 'AD3')): self.assertEqual(look(slot, src), 'NOT READY: FEEDBACK', (slot, src))
     def test_disk(self): self.assertEqual([self.look(free=g)[0]['Disk'][0] for g in (1, 5, 50)], ['FAIL', 'note', 'ok'])
     def test_wrong_use(self): self.assertEqual(S.main(['--chekc']), 2)
 if __name__ == '__main__': unittest.main()

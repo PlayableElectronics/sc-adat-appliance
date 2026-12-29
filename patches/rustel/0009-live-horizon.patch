@@ -1,18 +1,57 @@
 --- a/crates/cli/src/live.rs
 +++ b/crates/cli/src/live.rs
-@@ -1755,6 +1755,15 @@
+@@ -1755,6 +1755,25 @@
      // ahead.
      session.set_schedule_lead(device.schedule_lead_seconds());
      session.set_continuity_margin(device.continuity_margin_seconds());
 +    // How far ahead notes are fixed: a control from a hand is heard no sooner.
 +    // Half a second is safe; a set played with knobs wants less.
-+    if let Some(ms) = std::env::var("RUSTEL_LIVE_HORIZON_MS")
++    let short_horizon = std::env::var("RUSTEL_LIVE_HORIZON_MS")
 +        .ok()
 +        .and_then(|ms| ms.parse::<f64>().ok())
 +        .filter(|ms| (20.0..=2000.0).contains(ms))
-+    {
-+        session.set_horizon(ms / 1000.0);
++        .map(|ms| ms / 1000.0);
++    if let Some(horizon) = short_horizon {
++        session.set_horizon(horizon);
 +    }
++    let score_written = |path: &std::path::Path| {
++        std::fs::metadata(path)
++            .ok()
++            .and_then(|m| Some((m.modified().ok()?, m.len())))
++    };
++    let mut score_seen = score_written(&path);
++    let mut score_looked = Instant::now();
++    // The generation that played and the time when the score changed.
++    let mut widened: Option<(u64, Instant)> = None;
      // The explicit floor is the live loop's poll quantum. The
      // producer adds the observed high-water of its actual continuation; this
      // is local adaptive protection, not a cross-platform timing guarantee.
+@@ -2209,6 +2228,28 @@
+     let result = loop {
+         #[cfg(feature = "gamepad")]
+         rustel_runtime::gamepad::pump();
++        // A changed score needs time to be read and to fill its first window.
++        // A short horizon runs dry meanwhile and the change is refused again
++        // and again, so the usual one is kept until the new score sounds.
++        if let Some(horizon) = short_horizon.filter(|h| reload && *h < rustel_runtime::DEFAULT_HORIZON)
++        {
++            if score_looked.elapsed() >= Duration::from_millis(5) {
++                score_looked = Instant::now();
++                let written = score_written(&path);
++                if written != score_seen {
++                    score_seen = written;
++                    widened = Some((device.generation(), Instant::now()));
++                    session.set_horizon(rustel_runtime::DEFAULT_HORIZON);
++                }
++            }
++            if widened.is_some_and(|(old, since)| {
++                (device.generation() != old && device.generation() == session.generation())
++                    || since.elapsed() > Duration::from_secs(5)
++            }) {
++                widened = None;
++                session.set_horizon(horizon);
++            }
++        }
+         session.consume_audio_confirmations();
+         producer.reap_completed_output(device.completed_intake_frames(), device.sample_rate());
+         if live_deadline.is_some_and(|deadline| Instant::now() >= deadline) {

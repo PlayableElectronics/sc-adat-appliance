@@ -9,7 +9,8 @@ order. The first two:
 - `patches/rustel/0002-csound-keep-plugins-loaded.patch` fixes a segfault when
   a Csound engine is destroyed. See [Csound status](#csound-status).
 
-Later patches are described in [status](../status.md); 0008 makes Studio read `RUSTEL_ORBIT_OUTPUTS`.
+Later patches are described in [status](../status.md); 0008 makes Studio read `RUSTEL_ORBIT_OUTPUTS`;
+0009 adds `RUSTEL_LIVE_HORIZON_MS`, how far ahead `rustel play` fixes its notes.
 
 ## Installed result
 

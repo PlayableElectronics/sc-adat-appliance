@@ -479,6 +479,7 @@ def main(argv=None):
     a = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     a.add_argument('--osc-port', type=int, default=57140)
     a.add_argument('--bars', type=int, help='stop after this many bars (the setup can set it)')
+    a.add_argument('--no-start', action='store_true', help='forward moves from the first one on: for a score that follows the AW (it sends no Start of its own)')
     a.add_argument('--forever', action='store_true', help='keep bridging across plays (live use)')
     a.add_argument('--quiet', action='store_true')
     a.add_argument('--no-surface', action='store_true', help='don\'t pass REMOTE B moves to the "AW Surface" port')
@@ -500,8 +501,10 @@ def main(argv=None):
     os.makedirs(os.path.dirname(os.path.abspath(o.moves)), exist_ok=True)
     with open(o.moves, 'a') as moves:
         log('panel moves -> %s, undo: ./lab aw undo' % o.moves)
-        Bridge(AW(RawMidi()), bars=o.bars, forever=o.forever, verbose=not o.quiet, log=log, surface=surface,
-               moves=moves, journal=awpanel.Journal(awpanel.JOURNAL)).run(o.osc_port)
+        b = Bridge(AW(RawMidi()), bars=o.bars, forever=o.forever, verbose=not o.quiet, log=log, surface=surface,
+               moves=moves, journal=awpanel.Journal(awpanel.JOURNAL))
+        if o.no_start: b.started, b.mode = True, 'forward'
+        b.run(o.osc_port)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,72 @@
+diff --git a/crates/runtime/src/midi_clock.rs b/crates/runtime/src/midi_clock.rs
+index 7b47d0c..81f4081 100644
+--- a/crates/runtime/src/midi_clock.rs
++++ b/crates/runtime/src/midi_clock.rs
+@@ -496,6 +496,13 @@ pub fn steer(estimate: ClockEstimate, cycle_now: f64, cps_now: f64) -> (Steer, b
+         None => phase_error(estimate.cycle, cycle_now),
+     };
+     let settling = absolute_offset().is_some() && estimate.cycle < settle_cycles();
++    if let Some(cps) = hold_cps()
++        && absolute_offset().is_some()
++        && !settling
++        && error.abs() < JUMP_CYCLES
++    {
++        return hold(cps, error, cycle_now, cps_now);
++    }
+     let jump = error.abs() > JUMP_CYCLES || (settling && error.abs() >= LOCK_PHASE);
+     let cps = if jump {
+         estimate.cps
+@@ -513,6 +520,35 @@ pub fn steer(estimate: ClockEstimate, cycle_now: f64, cps_now: f64) -> (Steer, b
+     (steer, error.abs() < LOCKED_PHASE)
+ }
+ 
++/// RUSTEL_CLOCK_HOLD=<bpm> (with RUSTEL_CLOCK_ABSOLUTE and RUSTEL_CLOCK_SETTLE): once settled, play on at exactly this
++/// tempo and leave the clock alone. For a recorder that shares its word clock with the audio device: the two cannot
++/// drift apart, while each small steer re-queries the score and can lose an onset that falls on that moment (heard
++/// 2026-12-29: whole chords missing from a take). A gap of JUMP_CYCLES still jumps: the transport was moved.
++fn hold_cps() -> Option<f64> {
++    static HOLD: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
++    *HOLD.get_or_init(|| {
++        std::env::var("RUSTEL_CLOCK_HOLD")
++            .ok()
++            .and_then(|value| value.trim().parse::<f64>().ok())
++            .filter(|bpm| *bpm > 0.0)
++            .map(|bpm| bpm / 240.0)
++    })
++}
++
++/// One last landing on the clock's position, at the held tempo; nothing after that.
++fn hold(cps: f64, error: f64, cycle_now: f64, cps_now: f64) -> (Steer, bool) {
++    if (cps_now / cps - 1.0).abs() < 1e-9 {
++        return (Steer::Hold, true);
++    }
++    (
++        Steer::To {
++            cps,
++            cycle: cycle_now + error,
++        },
++        true,
++    )
++}
++
+ /// The first steer after a Start. In absolute follow it lands the score on
+ /// the clock's position at once, however small the error: bending the tempo
+ /// by at most MAX_BEND would take seconds to close tens of milliseconds, and
+@@ -540,6 +576,17 @@ pub fn steer_after_start(estimate: ClockEstimate, cycle_now: f64, cps_now: f64)
+ mod tests {
+     use super::*;
+ 
++    /// Settled, the follower lands once at the held tempo and is then silent, whatever the clock's jitter.
++    #[test]
++    fn a_held_tempo_is_steered_once() {
++        let cps = 100.0 / 240.0;
++        let (first, _) = hold(cps, 0.002, 7.1, cps * 1.0007);
++        assert!(matches!(first, Steer::To { cps: c, cycle } if c == cps && (cycle - 7.102).abs() < 1e-9));
++        for error in [0.003, -0.004, 0.01] {
++            assert!(matches!(hold(cps, error, 50.0, cps), (Steer::Hold, true)));
++        }
++    }
++
+     /// Ticks out of a virtual port, back in through the follower: the
+     /// whole loop, on this machine's MIDI stack. Skipped where a virtual
+     /// port cannot be made. WinMM cannot create virtual MIDI ports, so the

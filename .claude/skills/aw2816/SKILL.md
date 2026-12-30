@@ -110,6 +110,10 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
 - `record` was refused (3 tries, "no track armed?") when the arm came 1 s after disarm + locate; with 2.5 s it started first try.
 - While tracks are armed the METER page can show M (mute) on them; the takes were complete.
 - Record from stop: locate, arm, `record`. Punch in while playing: `aw_punch` (auto = exact edges; mmc = up to ~25 ms early). A-B REPEAT does not loop under MMC play.
+- `RUSTEL_CLOCK_HOLD=<bpm>` (patch 0010, with `RUSTEL_CLOCK_SETTLE=7`): lock in the silent bars, then make no more
+  corrections. Following corrections once cost a chord (all sound off on a synth's port). Used for every glass-tide take.
+- `awbridge.py --no-start` when the score follows the AW: it sends no Start, and without this the bridge drops every
+  move silently. Measure that a move happened before saying so.
 - **The AW sends Song Position only on locate and on stop, never together with Continue.** A follower started after
   the locate never learns where it is: a random offset every start, sometimes silence. The bridge fixes it
   (`awlib.position_relay`): it caches the last SPP and resends it before each Continue (Start resets it to 0). With
@@ -149,6 +153,10 @@ Effect returns also feed buses 7/8, so old AUX 5/6 sends are heard there. `./lab
 - The 0-Coast is tuned so MIDI 44 plays F3: the score sends it `transpose: -9`. Its decay is short; a long tail
   fools pitch tracking.
 - Rustel silently drops a `$:` line built with a ternary or a spread: check that every voice plays.
+- A take over an old track leaves the old audio before and after it: record silence there and listen past the end.
+- Record refuses right after a locate: METER page, locate, 2.5 s pause, then arm + record. Automix passes that need only
+  short stretches: `glass-tide-automix-rec.py` (audio-study) plays just from its first to its last move.
+- While RDR/DIR sits on a slot for a check, unplug that JACK capture from its playback, or it sounds on the Roland.
 - Check a take short: kick timing at a few bars, meters on the METER page, not a full listen.
 
 ## Scenes
@@ -173,6 +181,11 @@ Effect returns also feed buses 7/8, so old AUX 5/6 sends are heard there. `./lab
 - Playing the finished mix: AUTOMIX disabled, in1/2 off, JACK to the desk disconnected, mon9/10 at 0 dB. Keep it as its own scene.
 - New takes of single parts go on virtual tracks (TRACK, F2; cursor + ENTER, check by photo), so nothing is lost.
 - A setup write right after a start with AUTOMIX enabled is refused or undone by its scene recall: write while stopped.
+- **Desk's return straight into the lab, nothing stored** (glass-tide, 2026-12-30; `~/audio-study/live/lab/glass-tide-tolab.py`): play from 0,
+  write routing, levels and EQ after the scene recall (from about 4 s after play) and before the music, put them back at the end. Two takes match at 0.999, so parts can be spliced.
+- To see which part covers another, record each alone on its bus over the same bars (`on` off for the others) and compare spectra.
+- A synth's idle noise is on its track too, and COMP gain lifts it (Typhon: 107 Hz and 6838 Hz): switch the track off in its rests, `on` works during play.
+- Timed writes can come late or be skipped: read the log, then compare every bar of the take with an earlier one before mastering it.
 - Parts printed to tape drift: a reverb or double of the same part made in the computer beats against them. Make the
   reverb from the tape return.
 

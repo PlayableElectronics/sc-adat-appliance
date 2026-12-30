@@ -20,6 +20,8 @@ for physical things (cables, power, the camera's aim) and for musical calls: the
   Never change slot outs or input sources casually.
 - **One program holds the MIDI port** (the MidiLink, found by card name: leave `AW_MIDI` unset). When `awbridge.py` runs (any
   score run), go through it (`awtweak.py`, OSC 57140) or wait; `AWError: cannot open ... busy` means it is running.
+- `cannot open /dev/snd/midiC2D0: No such file` is not "busy": the MidiLink is gone from USB. Look at `/proc/asound/cards` and `lsusb`, ask the user to
+  replug the hub, then run `~/projects/polyseq/typhon-usb`. Rustel Studio also takes the port: `aconnect -l`, then `aconnect -d <MidiLink>:0 <rustel-in>:0`.
 - **Test on the AW test song**, the user's scratch song. Restore `~/.local/state/aw2816/test-song-baseline.json`
   only when the user is done (it re-pairs tracks).
 - **Keep tests short** (seconds at the spot that matters) and no long device tests by day. Delete take audio after
@@ -100,7 +102,7 @@ Use `Mixer` methods rather than raw bytes; they know the curves and verify.
   `RUSTEL_CLOCK_ABSOLUTE=1-N` and locate to bar N's time (the tempo map's, e.g. bar 141 = 270.968 s in the test
   song). Check with clockmon: the SPP value is (N-1)*16.
 - The lab binary is `~/.local/lib/rustel-jack/rustel`, built from `~/src/rustel-recon` (v0.1.12 with
-  `patches/rustel/` 0001-0007 applied; `scripts/build-rustel-jack` rebuilds that from a clean clone). A change to
+  `patches/rustel/` 0001-0010 applied, installed 2026-12-30; `scripts/build-rustel-jack` rebuilds that from a clean clone). A change to
   Rustel goes back into the repo as the next numbered patch.
 - Locate has 1/30 s resolution. The transport commands wait for the AW's own confirmation: add no sleeps.
 - Arm messages SET exactly the named tracks (not toggles). A raw MMC disarm

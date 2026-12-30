@@ -181,6 +181,11 @@ Effect returns also feed buses 7/8, so old AUX 5/6 sends are heard there. `./lab
 - Playing the finished mix: AUTOMIX disabled, in1/2 off, JACK to the desk disconnected, mon9/10 at 0 dB. Keep it as its own scene.
 - New takes of single parts go on virtual tracks (TRACK, F2; cursor + ENTER, check by photo), so nothing is lost.
 - A setup write right after a start with AUTOMIX enabled is refused or undone by its scene recall: write while stopped.
+- **Desk's return straight into the lab, nothing stored** (glass-tide, 2026-12-30; `~/audio-study/live/lab/glass-tide-tolab.py`): play from 0,
+  write routing, levels and EQ after the scene recall (from about 4 s after play) and before the music, put them back at the end. Two takes match at 0.999, so parts can be spliced.
+- To see which part covers another, record each alone on its bus over the same bars (`on` off for the others) and compare spectra.
+- A synth's idle noise is on its track too, and COMP gain lifts it (Typhon: 107 Hz and 6838 Hz): switch the track off in its rests, `on` works during play.
+- Timed writes can come late or be skipped: read the log, then compare every bar of the take with an earlier one before mastering it.
 - Parts printed to tape drift: a reverb or double of the same part made in the computer beats against them. Make the
   reverb from the tape return.
 

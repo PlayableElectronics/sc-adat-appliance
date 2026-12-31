@@ -159,7 +159,9 @@ Effect returns also feed buses 7/8, so old AUX 5/6 sends are heard there. `./lab
 - Record refuses right after a locate: METER page, locate, 2.5 s pause, then arm + record. Automix passes that need only
   short stretches: `glass-tide-automix-rec.py` (audio-study) plays just from its first to its last move.
 - While RDR/DIR sits on a slot for a check, unplug that JACK capture from its playback, or it sounds on the Roland.
-- Check a take short: kick timing at a few bars, meters on the METER page, not a full listen.
+- Check a take over its whole length from the lab's copy of the slots (`jack_rec` during the pass), every hit against the recorded kick (RDR1 on a free slot). A good short
+  test says nothing about the next start: one full take was 70-80 ms early after a perfect dry run (glitchard, 2026-12-31).
+- Rustel's sound needs 32 ms from JACK to the AW's inputs over ADAT (512 frames; an older note said 8): delay the synths' MIDI by that. Live on the Roland the synths then sound late, on tape they are right.
 
 ## Scenes
 
@@ -219,11 +221,17 @@ Record a score's moves:
 7. Verify by playback, not the Event List (the list doesn't follow an MMC locate): set the control by hand, play a few
    seconds where the score moves it, read it back with `Mixer`; compare with the value the score gives at that bar.
 
+**With REC armed the AW starts only after 1-2 s** (it recalls the scene): `Transport.play` gives up after 1.5 s and presses again. Send play once and wait up to 8 s (`glitchard-moves.py automix`).
+A pass can be right in every write and still have moves 1 s late on tape: read the faders back just after each drop (`glitchard-moves.py check 49.12 81.12 ...`).
+
 Play back: REC off, ENABLE on, play. Not recordable: effect parameters and dynamics edits (e.g. a delay feedback
 lane). Leave AUTOMIX DISABLED when it is not wanted: an enabled automix recalls its scene and moves faders on every
 play.
 
 ## Where things stand
+- Song 00016 = glitchard (132 BPM, bar 1 = AW bar 9): 1 kick 2 snare 3 clap 4 Typhon 5 sub 6 growls 7 percussion 8 motif 9/10 pads 11/12 cloud 13/14 AMYboard 15/16 Roland mix. Scene 1 + AUTOMIX = the mix
+  (`audio-study/live/lab/glitchard-*.sh`). Finished 2026-12-31. The AW shows LOW BATTERY (its backup battery): save after everything.
+- To see where the Roland puts a channel, switch the tracks on one at a time (`mon` ON) and read the return; estimating all channels at once gave a wrong pan.
 
 Song state, scene numbers and what each automix holds change: read the memory note `aw2816-automation` and
 `docs/status.md` before acting, and update them after.
